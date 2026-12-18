@@ -182,6 +182,8 @@ before rebooting. See the [SGM41511 register map](https://www.sg-micro.com/produ
 The three response bytes are state, history, and active faults. State 1 means
 pending, 2 complete, 3 identification failed, 4 history read failed, and
 5 only history is valid. Failed I2C transfers are never retried automatically.
+A set `WATCHDOG_FAULT` bit is expected in standalone mode. Check the separate
+charge fault field for a charging safety timer expiry.
 
 ### USB battery reporting
 

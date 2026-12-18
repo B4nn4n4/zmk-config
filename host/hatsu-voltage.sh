@@ -32,7 +32,7 @@ print_faults() {
     local value=$2
     local charge=("none" "input fault" "thermal shutdown" "safety timer expired")
     local ntc=("normal" "reserved" "warm" "cool" "reserved" "cold" "hot" "reserved")
-    printf '%s REG09=0x%02X | watchdog expired=%d boost fault=%d charge fault=%s battery overvoltage=%d NTC at read=%s\n' \
+    printf '%s REG09=0x%02X | WATCHDOG_FAULT=%d boost fault=%d charge fault=%s battery overvoltage=%d NTC at read=%s\n' \
         "$1" "$value" "$((value >> 7))" "$((value >> 6 & 1))" "${charge[(value >> 4) & 3]}" \
         "$((value >> 3 & 1))" "${ntc[value & 7]}"
 }

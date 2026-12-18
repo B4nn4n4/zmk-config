@@ -53,9 +53,9 @@ esac
         result = self.read([2, 0xFE, 0x05], "--faults")
         self.assertEqual(result.returncode, 0, result.stderr)
         history, current = result.stdout.splitlines()
-        self.assertIn("History REG09=0xFE | watchdog expired=1 boost fault=1", history)
+        self.assertIn("History REG09=0xFE | WATCHDOG_FAULT=1 boost fault=1", history)
         self.assertIn("safety timer expired battery overvoltage=1 NTC at read=hot", history)
-        self.assertIn("REG09=0x05 | watchdog expired=0 boost fault=0", current)
+        self.assertIn("REG09=0x05 | WATCHDOG_FAULT=0 boost fault=0", current)
         self.assertIn("charge fault=none battery overvoltage=0 NTC at read=cold", current)
 
     def test_fault_read_errors(self):
