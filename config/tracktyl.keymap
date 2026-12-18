@@ -25,6 +25,16 @@
     behaviors {
 #include "behaviors/homerow.dtsi"
 
+        /* FUSION: hold the mouse button, tap the letter. */
+        bmm: bmm {
+            compatible = "zmk,behavior-hold-tap";
+            #binding-cells = <2>;
+            tapping-term-ms = <200>;
+            quick-tap-ms = <0>;
+            flavor = "balanced";
+            bindings = <&mkp>, <&kp>;
+        };
+
         mlt: mouse_layer_tap {
             compatible = "zmk,behavior-hold-tap";
             #binding-cells = <2>;
@@ -33,48 +43,51 @@
             flavor = "balanced";
             bindings = <&mo>, <&mkp>;
         };
-
-        bmm: balanced_mouserow_mods {
-            compatible = "zmk,behavior-hold-tap";
-            #binding-cells = <2>;
-            tapping-term-ms = <200>;
-            quick-tap-ms = <0>;
-            flavor = "balanced";
-            bindings = <&kp>, <&mkp>;
-        };
     };
 
     combos {
         compatible = "zmk,combos";
         combo_esc {
+            layers = <BASE_COLEMAK BASE_QWERTY FUSION>;
             timeout-ms = <50>;
             key-positions = <0 1>;
             bindings = <&kp ESC>;
         };
         combo_middleclick {
+            layers = <BASE_COLEMAK BASE_QWERTY MOUSE FUSION>;
             timeout-ms = <50>;
             key-positions = <12 13>;
             bindings = <&mlt 2 MCLK>;
         };
         combo_middlepress {
+            layers = <BASE_COLEMAK BASE_QWERTY MOUSE FUSION>;
             timeout-ms = <50>;
             key-positions = <16 17>;
             bindings = <&mkp MCLK>;
         };
         combo_bootload {
+            layers = <BASE_COLEMAK BASE_QWERTY>;
             timeout-ms = <50>;
             key-positions = <0 30>;
             bindings = <&bootloader>;
         };
         combo_sysreset {
+            layers = <BASE_COLEMAK BASE_QWERTY>;
             timeout-ms = <50>;
             key-positions = <0 24>;
             bindings = <&sys_reset>;
         };
         combo_base_flip {
+            layers = <BASE_COLEMAK BASE_QWERTY>;
             timeout-ms = <50>;
             key-positions = <0 9>;
             bindings = <&tog BASE_QWERTY>;
+        };
+        combo_exit_mode {
+            timeout-ms = <50>;
+            key-positions = <30 32>;
+            layers = <GAMING FUSION>;
+            bindings = <&to BASE_COLEMAK>;
         };
 
 #include "combos/umlauts.dtsi"
@@ -130,7 +143,7 @@
             >;
         };
 
-        /* 1: QWERTY — toggle via chord (Q+P) or &tog BASE_QWERTY on SYSTEM */
+        /* 1: QWERTY — toggle via chord (Q+P) or &to BASE_QWERTY on SYSTEM */
         base_qwerty {
             label = "qwerty";
             bindings = <
@@ -167,7 +180,7 @@
         system_layer {
             label = "system";
             bindings = <
-                &tog 0 &tog 1 &bt BT_CLR &trans &trans   &trans &trans &trans &trans &trans
+                &to BASE_COLEMAK &to BASE_QWERTY &bt BT_CLR &trans &trans   &trans &trans &trans &trans &trans
                 &bt BT_NXT &trans &trans &trans &trans   &trans &trans &trans &trans &trans
                 &bt BT_PRV &trans &trans &trans &trans   &trans &trans &trans &trans &trans
                                                                 &trans &trans &trans
@@ -199,7 +212,7 @@
             label = "fusion";
             bindings = <
                 &kp QW_R1L1  &kp QW_R1L2  &kp QW_R1L3  &kp QW_R1L4  &kp QW_R1L5    &kp QW_R1R1  &kp QW_R1R2  &kp QW_R1R3  &kp QW_R1R4  &kp QW_R1R5
-                &bmm A RS(MCLK) &bhm LALT QW_R2L2  &bhm LGUI QW_R2L3  &bhm LCTRL QW_R2L4  &kp QW_R2L5    &kp QW_R2R1  &bhm LCTRL QW_R2R2  &bhm LGUI QW_R2R3  &bhm LALT QW_R2R4  &bhm LSHIFT QW_R2R5
+                &bmm MCLK A &bhm LALT QW_R2L2  &bhm LGUI QW_R2L3  &bhm LCTRL QW_R2L4  &kp QW_R2L5    &kp QW_R2R1  &bhm LCTRL QW_R2R2  &bhm LGUI QW_R2R3  &bhm LALT QW_R2R4  &bhm LSHIFT QW_R2R5
                 &kp QW_R3L1  &kp QW_R3L2  &kp QW_R3L3  &kp QW_R3L4  &kp QW_R3L5    &kp QW_R3R1  &kp QW_R3R2  &kp QW_R3R3  &kp QW_R3R4  &kp QW_R3R5
                                                                 &lt LOWER SPACE  &lt RAISE BSPC  &lt SYSTEM ENTER
             >;

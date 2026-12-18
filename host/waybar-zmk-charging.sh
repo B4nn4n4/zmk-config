@@ -21,28 +21,28 @@ BLS_UUID="00002bed-0000-1000-8000-00805f9b34fb"
 FILTER="${1:-}"
 
 emit() { # $1 = text, $2 = tooltip, $3 = class
-    printf '{"text":"%s","tooltip":"%s","class":"%s"}\n' "$1" "$2" "$3"
+    jq -cn --arg text "$1" --arg tooltip "$2" --arg class "$3" \
+        '{text: $text, tooltip: $tooltip, class: $class}'
 }
 
 objects=$(busctl --json=short call org.bluez / \
     org.freedesktop.DBus.ObjectManager GetManagedObjects 2>/dev/null) ||
     { emit "" "bluez unavailable" absent; exit 0; }
 
-# Connected devices matching $FILTER, as "path<TAB>name"
+# Connected devices matching $FILTER, as "path<TAB>JSON name". Keep embedded
+# tabs and newlines escaped until after reading a complete device record.
 devices=$(jq -r --arg f "$FILTER" '
     .data[0] | to_entries[]
     | select(.value["org.bluez.Device1"].Connected.data == true)
     | (.value["org.bluez.Device1"].Name.data // "") as $n
     | select($f == "" or ($n | ascii_downcase | contains($f | ascii_downcase)))
-    | "\(.key)\t\($n)"' <<<"$objects")
+    | "\(.key)\t\($n | @json)"' <<<"$objects")
 
 chars=$(jq -r --arg u "$BLS_UUID" '
     .data[0] | to_entries[]
     | select(.value["org.bluez.GattCharacteristic1"].UUID.data == $u)
     | .key' <<<"$objects")
 
-charging=0
-found=0
 name=""
 
 while IFS=$'\t' read -r devpath devname; do
@@ -56,20 +56,19 @@ while IFS=$'\t' read -r devpath devname; do
                    | if ($b | length) < 3 then empty
                      else (($b[2] * 256) + $b[1]) end')
         [ -n "$state" ] || continue
-        found=1
-        name="${devname:-keyboard}"
+        device=$(jq -r . <<<"$devname")
         # power_state bits 5-6 = charge state; 1 == charging.
-        [ $(((state >> 5) & 3)) -eq 1 ] && charging=1
+        if [ $(((state >> 5) & 3)) -eq 1 ]; then
+            emit "󰂄" "${device:-keyboard}: charging" charging
+            exit 0
+        fi
+        # If none are charging, keep the first successful reading.
+        name=${name:-${device:-keyboard}}
     done <<<"$chars"
 done <<<"$devices"
 
-if [ "$found" -eq 0 ]; then
+if [ -z "$name" ]; then
     emit "" "no ZMK keyboard reporting charge state" absent
-    exit 0
-fi
-
-if [ "$charging" -eq 1 ]; then
-    emit "󰂄" "$name: charging" charging
 elif [ -n "${ZMK_SHOW_IDLE:-}" ]; then
     emit "󰂎" "$name: on battery" discharging
 else
