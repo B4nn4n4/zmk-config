@@ -67,7 +67,7 @@ config ZMK_SPLIT_BATTERY_TELEMETRY
     default y if DT_HAS_ZMK_SPLIT_BATTERY_SOURCE_ENABLED
     depends on DT_HAS_ZMK_SPLIT_BATTERY_SOURCE_ENABLED
     depends on ZMK_SPLIT && ZMK_SPLIT_BLE && ZMK_BATTERY_REPORTING && SOC_NRF52840
-    select ZMK_POINTING
+    select INPUT
     help
       Sends private MSC packets from a virtual input source through input-split
       reg 254. No input listener is attached, so telemetry cannot generate
@@ -77,6 +77,21 @@ config ZMK_SPLIT_BATTERY_TELEMETRY
       including telemetry/split_battery.dtsi. Reset builds disable BLE telemetry
       but can retain these nodes, so the inert virtual source device must still
       be compiled based on DT presence rather than this runtime option.
+
+# Upstream defines these under ZMK_POINTING. Enable just the split transport
+# for keyboard-only builds, using the same defaults as ZMK's pointing/Kconfig.
+if ZMK_SPLIT_BATTERY_TELEMETRY && !ZMK_POINTING
+
+config ZMK_INPUT_SPLIT
+    default y if DT_HAS_ZMK_INPUT_SPLIT_ENABLED
+
+config ZMK_INPUT_SPLIT_INIT_PRIORITY
+    default INPUT_INIT_PRIORITY if ZMK_INPUT_SPLIT
+
+config ZMK_INPUT_SPLIT_MAX_TRACKED_KEYS
+    default 5 if ZMK_INPUT_SPLIT
+
+endif
 
 config ZMK_USB_BATTERY_REPORTING
     bool "Report keyboard battery levels and charge states over USB HID"
