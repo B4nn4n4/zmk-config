@@ -24,6 +24,7 @@ static struct {
     uint32_t OUTCLR, OUT, IN, PIN_CNF[16];
 } port;
 static bool usb, armed, suspended, stuck, no_charge, read_error;
+static int fault_reads;
 static int now, deadline, writes, fail_write, mock_mv, last_kick;
 static uint8_t regs[12];
 #define NRF_P1 (&port)
@@ -75,7 +76,11 @@ static ssize_t bt_gatt_attr_read(struct bt_conn *c, const struct bt_gatt_attr *a
 }
 #define CONFIG_USB_MAX_POWER 250
 #define CONFIG_ZMK_LOW_PRIORITY_THREAD_STACK_SIZE 2048
-#define IS_ENABLED(x) 1
+#define CONFIG_BOARD_HATSU_LEFT_NRF52840_ZMK 1
+#ifndef CONFIG_HATSU_USB_AUTO_CHARGE
+#define CONFIG_HATSU_USB_AUTO_CHARGE 0
+#endif
+#define IS_ENABLED(x) (x)
 #define GPIO_PIN_CNF_PULL_Pullup 3
 #define GPIO_PIN_CNF_PULL_Pos 2
 #define USB_DC_SUSPEND 1
@@ -117,8 +122,10 @@ static int i2c_reg_read_byte(const struct device *d, uint16_t addr, uint8_t reg,
     if (read_error && reg == 2)
         return -1;
     *v = regs[reg];
-    if (reg == 9)
+    if (reg == 9) {
+        fault_reads++;
         regs[reg] = 0;
+    }
     if (reg == 8 && !no_charge && (regs[1] & CHARGE_ENABLE) &&
         (port.PIN_CNF[PIN] == SINK_LOW || stuck))
         *v |= 0x10;
@@ -155,8 +162,8 @@ static void step(int ms) {
 static void reset(void) {
     usb = true;
     suspended = armed = stuck = no_charge = read_error = false;
-    now = deadline = writes = fail_write = expired = request = supervised = charging = entered =
-        next_kick = 0;
+    now = deadline = fault_reads = writes = fail_write = expired = request = session_active =
+        charging = entered = next_kick = 0;
     live = published = (struct status){0};
     mock_mv = 3261;
     memcpy(regs,
@@ -164,7 +171,7 @@ static void reset(void) {
     init_gate();
     step(500);
     step(500);
-    assert(live.mode == IDLE && regs[1] == INHIBIT && !armed);
+    assert(live.mode == (automatic ? REPLUG : IDLE) && regs[1] == INHIBIT && !armed);
 }
 static void probe(void) {
     assert(CMD("verify") == 6 && CMD("verify") < 0);
@@ -184,7 +191,139 @@ static void start(void) {
     step(500);
     assert(live.mode == CHARGING && hatsu_charge_active() && armed);
 }
+static void unplug(void) {
+    usb = false;
+    regs[8] = 1;
+    regs[10] = 0;
+    usb_event(NULL);
+    assert(port.PIN_CNF[PIN] == PULL_UP);
+    step(500);
+    step(1000);
+}
+static void plug(void) {
+    usb = true;
+    regs[8] = 0x45;
+    regs[10] = 0x80;
+    step(500);
+}
+static void auto_probe(void) {
+    unplug();
+    assert(live.mode == ARMED && !armed);
+    suspended = true;
+    plug();
+    assert(!armed && live.mode == ARMED);
+    suspended = false;
+    step(500);
+    assert(live.mode == SETTLING && !armed);
+    step(1500);
+    assert(live.mode == SETTLING && !armed);
+    step(500);
+    assert(live.mode == PROBING && armed);
+    step(1000);
+    assert(live.mode == VERIFYING && !armed);
+}
+static void auto_start(void) {
+    auto_probe();
+    assert(CMD("verify") < 0 && CMD("charge") < 0);
+    for (int i = 0; i < 110; i++)
+        step(500);
+    assert(live.mode == READY && !armed && regs[1] == INHIBIT);
+    step(500);
+    step(500);
+    assert(live.mode == CHARGING && armed && hatsu_charge_active());
+}
+static void test_auto(void) {
+    reset();
+    step(60000);
+    assert(live.mode == REPLUG && !armed && CMD("verify") < 0);
+    auto_start();
+    disconnected(NULL, 0);
+    int reads = fault_reads;
+    for (int i = 0; i < 180; i++)
+        step(500);
+    assert(fault_reads == reads && armed && live.mode == CHARGING && now - last_kick < 8000);
+    assert(CMD("stop") == 4 && port.PIN_CNF[PIN] == PULL_UP);
+    step(500);
+    step(56000);
+    assert(live.mode == DONE && !armed && regs[1] == INHIBIT);
+    suspended = true;
+    usb_event(NULL);
+    step(500);
+    suspended = false;
+    step(500);
+    step(60000);
+    assert(live.mode == REPLUG && !armed);
+    auto_start();
+    suspended = true;
+    usb_event(NULL);
+    assert(port.PIN_CNF[PIN] == PULL_UP);
+    step(500);
+    suspended = false;
+    step(500);
+    step(60000);
+    assert(live.mode == REPLUG && !armed);
+    auto_start();
+    unplug();
+    assert(!armed && live.mode == ARMED);
+    plug();
+    assert(CMD("stop") == 4);
+    step(500);
+    step(60000);
+    assert(live.mode == DONE && !armed);
+    reset();
+    auto_probe();
+    stuck = true;
+    step(1200);
+    assert(live.mode == LOCKED && !armed);
+    unplug();
+    plug();
+    assert(live.mode == LOCKED && !armed);
+    reset();
+    auto_probe();
+    regs[9] = 0x20;
+    step(55000);
+    step(500);
+    assert(live.mode == LOCKED && live.reason == FAULT && !armed);
+    reset();
+    auto_start();
+    step(2600);
+    assert(live.mode == LOCKED && !armed && live.reason == STALLED);
+    reset();
+    auto_start();
+    regs[8] = 0x5d;
+    step(500);
+    assert(!armed && live.mode == STOPPING);
+    reset();
+    auto_start();
+    entered = now - SESSION_MS;
+    step(500);
+    assert(!armed && live.reason == TIMEOUT);
+    for (int i = 0; i < 4; i++) {
+        reset();
+        mock_mv = (int[]){0, 2800, 4108, 4300}[i];
+        unplug();
+        assert(live.mode == NO_USB);
+        plug();
+        step(61000);
+        assert(!armed && live.mode == REPLUG);
+    }
+    reset();
+    usb = false; /* Charger sees input but nRF does not see wired VBUS. */
+    step(500);
+    step(1000);
+    assert(live.mode == NO_USB && !armed);
+    reset();
+    unplug();
+    plug();
+    mock_mv = 0;
+    step(2000);
+    assert(live.mode == LOCKED && live.reason == CELL && !armed);
+}
 int main(void) {
+    if (automatic) {
+        test_auto();
+        return 0;
+    }
     reset();
     assert(CMD("charge") < 0 && CMD("other") < 0);
     assert(write_control(NULL, NULL, "verify", 6, 1, 0) < 0);
@@ -243,9 +382,9 @@ int main(void) {
     reset();
     start();
     regs[9] = 0x20;
-    for (int i = 0; i < 16; i++)
-        step(500);
-    assert(!armed && live.reason == FAULT);
+    no_charge = true; /* Thermal shutdown stops the charger. */
+    step(500);
+    assert(!armed && live.reason == PHASE_ERROR && live.history == 0x20);
     reset();
     start();
     read_error = true;

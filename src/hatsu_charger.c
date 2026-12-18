@@ -39,12 +39,28 @@ ZMK_EVENT_IMPL(hatsu_charge_changed);
 #define INHIBIT 0x0a     /* REG01. Default VSYS, CHG_CONFIG and OTG both off. */
 #define ENABLE (INHIBIT | CHARGE_ENABLE)
 #define CHECK_HOLD_MS 55000
+#define USB_SETTLE_MS 2000
+#define RECHARGE_MV 4108 /* REG04 0x58, VREG minus the 100 mV recharge threshold. */
 #define SESSION_MS (6LL * 60 * 60 * 1000)
 
+static const bool automatic = IS_ENABLED(CONFIG_HATSU_USB_AUTO_CHARGE);
 static const struct device *const gauge = DEVICE_DT_GET(DT_CHOSEN(zmk_battery));
 static const struct device *const bus = DEVICE_DT_GET(DT_BUS(DT_CHOSEN(zmk_battery)));
 
-enum mode { NO_USB, IDLE, PROBING, VERIFYING, READY, CHARGING, STOPPING, DONE, LOCKED };
+enum mode {
+    NO_USB,
+    IDLE,
+    PROBING,
+    VERIFYING,
+    READY,
+    CHARGING,
+    STOPPING,
+    DONE,
+    LOCKED,
+    ARMED,
+    SETTLING,
+    REPLUG
+};
 enum reason { OK, IO, PIN_ERROR, POWER, CELL, FAULT, CONFIG_ERROR, PHASE_ERROR, TIMEOUT, STALLED };
 enum command { NONE, VERIFY, START, STOP };
 
@@ -57,7 +73,7 @@ BUILD_ASSERT(sizeof(struct status) == 20);
 
 static struct status live, published;
 static struct k_spinlock lock;
-static atomic_t request, expired, charging, supervised;
+static atomic_t request, expired, charging, session_active;
 static int64_t entered, next_kick;
 
 bool hatsu_charge_active(void) { return atomic_get(&charging) != 0; }
@@ -115,7 +131,7 @@ static uint16_t millivolts(void) {
     return v.val1 * 1000 + v.val2 / 1000;
 }
 
-/* REG09 is intentionally absent. Only the preflight, watchdog and fault paths
+/* REG09 is intentionally absent. Only the preflight and fault paths
  * consume fault history. Never use a partial snapshot to enable the gate. */
 static bool sample(void) {
     live.valid = 0;
@@ -149,7 +165,7 @@ static enum reason health(void) {
 static void transition(enum mode mode) {
     live.mode = mode;
     if (mode == NO_USB || mode == DONE || mode == LOCKED || mode == STOPPING)
-        atomic_set(&supervised, 0);
+        atomic_set(&session_active, 0);
     entered = k_uptime_get();
 }
 
@@ -233,17 +249,36 @@ static void stop_session(void) {
     transition(STOPPING);
 }
 
+/* Only a sample taken on battery can arm an automatic start. A boot with
+ * USB attached, suspend/resume and re-enumeration cannot undo a stop. Do
+ * not poll the charger continuously on battery or infer USB from Qi. */
+static void arm_on_battery(void) {
+    if (!automatic || live.mode != NO_USB || !pin_high() || atomic_get(&expired))
+        return;
+
+    uint16_t mv = millivolts();
+    uint8_t power, status;
+    if (mv < 3100 || mv >= RECHARGE_MV || !identified() || !read_reg(10, &power) ||
+        !read_reg(8, &status) || (power & BIT(7)) || (status & 0xfc) || vbus())
+        return;
+
+    live.probe_phase = 0;
+    live.kicks = 0;
+    transition(ARMED);
+}
+
 static void tick(void) {
     enum command cmd = atomic_set(&request, NONE);
     int64_t elapsed = k_uptime_get() - entered;
     if (!vbus()) {
         disarm();
         live.valid = 0;
-        if (live.mode != NO_USB && live.mode != LOCKED) {
+        if (live.mode != NO_USB && live.mode != LOCKED && live.mode != ARMED) {
             if (identified())
                 set_reg(1, INHIBIT);
             transition(NO_USB);
         }
+        arm_on_battery();
         return;
     }
     if (live.mode == LOCKED) {
@@ -257,6 +292,10 @@ static void tick(void) {
         fail(STALLED);
         return;
     }
+    /* Keep the battery qualification through initial USB enumeration only.
+     * Once SETTLING starts, losing configuration consumes this attempt. */
+    if (live.mode == ARMED && !configured() && cmd != STOP)
+        return;
     if (cmd == STOP || !configured()) {
         if (live.mode != NO_USB && live.mode != STOPPING)
             stop_session();
@@ -280,13 +319,25 @@ static void tick(void) {
         return;
     }
     const int phase = PHASE(live.status);
-    if (live.mode == NO_USB) {
+    if (live.mode == NO_USB || live.mode == ARMED) {
         if (!set_reg(1, INHIBIT) || !set_reg(0, IDLE_BUDGET)) {
             fail(IO);
             return;
         }
-        transition(IDLE);
+        if (live.mode == ARMED) {
+            atomic_set(&session_active, 1);
+            transition(SETTLING);
+        } else {
+            transition(automatic ? REPLUG : IDLE);
+        }
         return;
+    }
+    if (automatic && ((live.mode == SETTLING && elapsed >= USB_SETTLE_MS) || live.mode == READY)) {
+        if (sys_get_le16(live.mv) >= RECHARGE_MV) {
+            stop_session();
+            return;
+        }
+        cmd = live.mode == SETTLING ? VERIFY : START;
     }
     if ((cmd == VERIFY || cmd == START) && sys_get_le16(live.mv) >= 4208) {
         fail(CELL);
@@ -300,19 +351,9 @@ static void tick(void) {
         }
     }
     if (running || live.mode == VERIFYING) {
-        if (k_uptime_get() >= next_kick) {
-            uint8_t history, current;
-            if (!read_reg(9, &history) || !read_reg(9, &current)) {
-                fail(IO);
-                return;
-            }
-            if ((history & 0x7f) || current) {
-                live.history = history;
-                live.fault = current;
-                fail(FAULT);
-                return;
-            }
-        }
+        /* Watchdog service must not consume REG09. A reset changes the
+         * validated profile. Power, thermal and phase errors stop the gate
+         * before the fault handler retrieves the latched and current pair. */
         if (!matches(live.mode != CHARGING) || !service_watchdog()) {
             fail(CONFIG_ERROR);
             return;
@@ -369,7 +410,7 @@ static void tick(void) {
     }
     if (live.mode == STOPPING && !phase && elapsed >= CHECK_HOLD_MS)
         transition(DONE);
-    else if (cmd == VERIFY && live.mode == IDLE)
+    else if (cmd == VERIFY && (live.mode == IDLE || live.mode == SETTLING))
         begin(true);
     else if (cmd == START && live.mode == READY)
         begin(false);
@@ -398,7 +439,9 @@ static void poll_charge(struct k_work *work) {
     if (atomic_set(&charging, active) != active) {
         raise_hatsu_charge_changed((struct hatsu_charge_changed){.active = active});
     }
-    int delay = live.mode == PROBING ? 250 : live.mode == NO_USB ? 1000 : 500;
+    int delay = live.mode == PROBING                          ? 250
+                : (live.mode == NO_USB || live.mode == ARMED) ? 1000
+                                                              : 500;
     k_work_schedule_for_queue(zmk_workqueue_lowprio_work_q(), &controller, K_MSEC(delay));
 }
 
@@ -418,16 +461,16 @@ static void request_stop(void) {
     pin_off();
 }
 
-/* Loss of the supervising Bluetooth link or a USB reset cancels any test.
- * Leaving the deadline armed until the worker runs also catches a stall. */
+/* Only the manual test depends on a Bluetooth supervisor. Both builds
+ * disarm immediately on USB loss and accept encrypted stop requests. */
 static void disconnected(struct bt_conn *conn, uint8_t reason) {
-    if (atomic_get(&supervised))
+    if (!automatic && atomic_get(&session_active))
         request_stop();
 }
 BT_CONN_CB_DEFINE(charger_connections) = {.disconnected = disconnected};
 
 static int usb_event(const zmk_event_t *event) {
-    if (atomic_get(&supervised) && !configured())
+    if (atomic_get(&session_active) && !configured())
         request_stop();
     return ZMK_EV_EVENT_BUBBLE;
 }
@@ -442,6 +485,8 @@ static ssize_t write_control(struct bt_conn *conn, const struct bt_gatt_attr *at
         request_stop();
         return len;
     }
+    if (automatic)
+        return BT_GATT_ERR(BT_ATT_ERR_WRITE_NOT_PERMITTED);
     enum command cmd = NONE;
     if (len == 6 && !memcmp(buf, "verify", 6))
         cmd = VERIFY;
@@ -455,7 +500,7 @@ static ssize_t write_control(struct bt_conn *conn, const struct bt_gatt_attr *at
                     published.valid && published.high && k_uptime_get() - published_at < 1500 &&
                     atomic_cas(&request, NONE, cmd);
     if (accepted)
-        atomic_set(&supervised, 1);
+        atomic_set(&session_active, 1);
     k_spin_unlock(&lock, key);
     return accepted ? len : BT_GATT_ERR(BT_ATT_ERR_WRITE_NOT_PERMITTED);
 }

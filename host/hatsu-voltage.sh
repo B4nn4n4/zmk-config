@@ -46,7 +46,7 @@ if (( $# == 0 )); then
     exit 0
 fi
 
-# Only explicit write commands can change the charge state. Do not retry.
+# Reads never request a state change. Do not retry writes.
 case "$1" in
     --verify-stop) command_bytes=(6 118 101 114 105 102 121) ;;
     --charge) command_bytes=(6 99 104 97 114 103 101) ;;
@@ -55,7 +55,7 @@ case "$1" in
         bytes=$(read_bytes 20)
         read -r mode reason high status power cfg input current preterm target timer history fault \
             probe lo hi s0 s1 kicks valid <<< "$bytes"
-        states=(no-usb idle probing verifying ready charging stopping 'done' locked)
+        states=(no-usb idle probing verifying ready charging stopping 'done' locked armed settling replug)
         reasons=(ok io pin power cell fault config phase timeout stalled)
         printf '%s %ds reason=%s P1.09=%d valid=%d' "${states[mode]:-unknown}" \
             "$((s0 + 256*s1))" "${reasons[reason]:-unknown}" "$high" "$valid"
