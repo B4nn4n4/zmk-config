@@ -8,6 +8,7 @@ shared:
   - 'src/charge_state.c'
   - 'src/usb_battery.c'
   - 'src/split_battery.c'
+  - 'src/split_battery_activity.h'
   - 'src/behaviors/behavior_split_battery.c'
   - 'config/telemetry/**'
   - 'include/zmk/split_battery.h'

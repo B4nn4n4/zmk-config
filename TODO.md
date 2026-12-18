@@ -6,7 +6,7 @@
   system=blue > full solid green at ≥80% (all 4 LEDs, no pulse) > USB charging pulse
   (outranks low-batt so plugged-in cells show charge progress) > SoC < 20% solid red
   (unplugged only); default layer dark otherwise.
-- Mirrored layer colors on right half: toggle num/function/gaming/system/mouse → both
+- Mirrored layer colors on right half: toggle num/raise/gaming/system/fusion → both
   halves match (incl. stacked layers); idle-sleep then wake on default layer → BOTH
   dark (peripheral reconnect resend); charging pulse stays per-half (VBUS sensing)
 - Deep sleep: halves sleep, wake on keypress, re-pair cleanly, indicator resumes
@@ -18,8 +18,8 @@
 
 - [x] Per-layer RGB indication: top-level `layer_colors` node in the keymap
       (`compatible = "zmk,layer-colors"`, one uint32 per layer index, 0 = none) selected
-      via `chosen { zmk,layer-colors = &layer_colors; }`; num=cyan, function=magenta,
-      gaming=orange, mouse=yellow, system keeps BT-profile display. Replaces old
+      via `chosen { zmk,layer-colors = &layer_colors; }`. QWERTY is white, NUM cyan,
+      RAISE orange, SYSTEM blue, GAMING mint and FUSION magenta. Replaces old
       upper/lower white patterns and their Kconfig entries. NOTE: an inline-subnode
       scheme (`indicator { color = ...; }` under each layer + dedicated binding) kept
       silently dropping props in CI even with the binding present — chosen-node table is

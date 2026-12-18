@@ -27,6 +27,7 @@
 
 /* This fake topology satisfies the source's assertions, not real devicetree. */
 enum { telemetry_source, split_battery_proxy, unrelated_device };
+#define split_battery_source telemetry_source
 struct device {
     int id;
 };
@@ -96,7 +97,8 @@ struct input_event {
     uint16_t code;
     int32_t value;
 };
-#define INPUT_CALLBACK_DEFINE(dev_arg, fn, data)                                                   \
+#define INPUT_CALLBACK_DEFINE(dev_arg, fn, data) INPUT_CALLBACK_DEFINE_NAMED(dev_arg, fn, data, fn)
+#define INPUT_CALLBACK_DEFINE_NAMED(dev_arg, fn, data, name)                                       \
     static const struct {                                                                          \
         const struct device *dev;                                                                  \
         void (*callback)(struct input_event *, void *);                                            \

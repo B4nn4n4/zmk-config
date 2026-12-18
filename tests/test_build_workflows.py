@@ -38,6 +38,7 @@ class BuildWorkflowsTest(unittest.TestCase):
         cases = {
             "hatsu": ["config/hatsu_left.keymap", "config/hatsu_right.conf",
                       "drivers/led/aw20216s.c", "src/battery_indicator.c",
+                      "src/behaviors/behavior_bootloader.c",
                       "boards/angry_miao/hatsu_left/board.yml", "build-hatsu.yaml"],
             "zen": ["config/corneish_zen.keymap", "config/corneish_zen_left.conf",
                     "build-zen.yaml"],
@@ -54,6 +55,7 @@ class BuildWorkflowsTest(unittest.TestCase):
         for path in ["config/layouts/alphas.h", "config/behaviors/homerow.dtsi",
                      "config/combos/umlauts.dtsi", "config/west.yml",
                      "src/charge_state.c", "src/usb_battery.c", "src/split_battery.c",
+                     "src/split_battery_activity.h",
                      "src/behaviors/behavior_split_battery.c",
                      "config/telemetry/split_battery.dtsi", "include/zmk/split_battery.h",
                      "include/zmk/events/split_battery_state_changed.h",
