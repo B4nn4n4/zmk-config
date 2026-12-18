@@ -28,7 +28,9 @@
 #include <zmk/events/activity_state_changed.h>
 #include <zmk/events/endpoint_changed.h>
 #include <zmk/events/usb_conn_state_changed.h>
-#include <zmk/events/split_peripheral_status_changed.h>
+#if IS_ENABLED(CONFIG_ZMK_SPLIT_BATTERY_TELEMETRY)
+#include <zmk/events/split_battery_state_changed.h>
+#endif
 #include <zmk/events/position_state_changed.h>
 
 #define KEYMAP_LOCAL (!IS_ENABLED(CONFIG_ZMK_SPLIT) || IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL))
@@ -87,7 +89,8 @@ BUILD_ASSERT(DT_PROP_BY_IDX(DT_CHOSEN(zmk_layer_colors), colors, 1) != 0 &&
                  DT_PROP_BY_IDX(DT_CHOSEN(zmk_layer_colors), colors, 2) != 0 &&
                  DT_PROP_BY_IDX(DT_CHOSEN(zmk_layer_colors), colors, 3) != 0 &&
                  DT_PROP_BY_IDX(DT_CHOSEN(zmk_layer_colors), colors, 4) != 0 &&
-                 DT_PROP_BY_IDX(DT_CHOSEN(zmk_layer_colors), colors, 5) != 0,
+                 DT_PROP_BY_IDX(DT_CHOSEN(zmk_layer_colors), colors, 5) != 0 &&
+                 DT_PROP_BY_IDX(DT_CHOSEN(zmk_layer_colors), colors, 6) != 0,
              "layer indicator colors missing from devicetree");
 #endif
 
@@ -127,8 +130,9 @@ static int set_led(uint8_t led, uint32_t color, uint8_t brightness) {
             return -EINVAL;
         }
 
-        int rc = led_set_brightness(battery_indicator_dev, battery_indicator_map_array[i],
-                                    (component * brightness) / 255);
+        /* Both color and pulse are 8-bit. Zephyr's LED API takes percent. */
+        uint8_t percent = DIV_ROUND_CLOSEST(component * brightness * 100U, 255U * 255U);
+        int rc = led_set_brightness(battery_indicator_dev, battery_indicator_map_array[i], percent);
         if (rc) {
             err = rc;
         }
@@ -343,10 +347,15 @@ static int indicator_event_listener(const zmk_event_t *eh) {
     // only compiled into the central build, so these references must stay in this
     // guard or the peripheral link fails.
     const struct zmk_layer_state_changed *layer_ev = as_zmk_layer_state_changed(eh);
-    const struct zmk_split_peripheral_status_changed *periph_ev =
-        as_zmk_split_peripheral_status_changed(eh);
-
-    if (layer_ev || activity_ev || (periph_ev && periph_ev->connected)) {
+    bool relay = layer_ev || activity_ev;
+#if IS_ENABLED(CONFIG_ZMK_SPLIT_BATTERY_TELEMETRY)
+    const struct zmk_split_battery_state_changed *peer = as_zmk_split_battery_state_changed(eh);
+    if (peer && !peer->first_sample) {
+        return ZMK_EV_EVENT_BUBBLE;
+    }
+    relay = relay || peer;
+#endif
+    if (relay) {
         send_remote_layer_color();
     }
 #endif
@@ -359,8 +368,8 @@ ZMK_LISTENER(battery_indicator, indicator_event_listener);
 #if KEYMAP_LOCAL
 ZMK_SUBSCRIPTION(battery_indicator, zmk_layer_state_changed);
 ZMK_SUBSCRIPTION(battery_indicator, zmk_endpoint_changed);
-#if LAYER_COLORS_ENABLED
-ZMK_SUBSCRIPTION(battery_indicator, zmk_split_peripheral_status_changed);
+#if LAYER_COLORS_ENABLED && IS_ENABLED(CONFIG_ZMK_SPLIT_BATTERY_TELEMETRY)
+ZMK_SUBSCRIPTION(battery_indicator, zmk_split_battery_state_changed);
 #endif
 #endif
 ZMK_SUBSCRIPTION(battery_indicator, zmk_battery_state_changed);

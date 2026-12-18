@@ -18,7 +18,7 @@
 LOG_MODULE_REGISTER(aw20216s, CONFIG_LED_LOG_LEVEL);
 
 #define AW20216S_MIN_BRIGHTNESS 0
-#define AW20216S_MAX_BRIGHTNESS 255
+#define AW20216S_MAX_BRIGHTNESS 100
 
 #define AW20216S_SPI_SPEC_CONF (SPI_WORD_SET(8) | SPI_TRANSFER_MSB | SPI_OP_MODE_MASTER)
 
@@ -64,7 +64,7 @@ static int aw20216s_led_set_brightness(const struct device *dev, uint32_t led, u
 		return -EINVAL;
 	}
 
-	uint8_t val = (value * 255U) / AW20216S_MAX_BRIGHTNESS;
+	uint8_t val = DIV_ROUND_CLOSEST(value * 255U, AW20216S_MAX_BRIGHTNESS);
 
 	int err = aw20216s_write_register(dev,
 					  AW20216S_PWM_CONFIGURATION_REGISTER_BASE +

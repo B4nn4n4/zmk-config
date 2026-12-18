@@ -76,10 +76,15 @@ static struct zmk_split_battery_state peer_state;
 static struct bt_conn *peer_conn;
 static int64_t peer_sample_ms;
 static bool peer_available;
+static bool peer_needs_sync;
 static uint32_t peer_session;
 
 /* The hidden behavior exists on both roles; only the peripheral sets a session. */
 void zmk_split_battery_set_session(uint32_t nonce) {}
+
+static bool peer_fresh_locked(void) {
+    return peer_conn != NULL && peer_available && k_uptime_get() - peer_sample_ms < PEER_TTL_MS;
+}
 
 bool zmk_split_battery_get_peer(struct zmk_split_battery_state *state) {
     if (state == NULL) {
@@ -87,8 +92,7 @@ bool zmk_split_battery_get_peer(struct zmk_split_battery_state *state) {
     }
 
     k_spinlock_key_t key = k_spin_lock(&peer_lock);
-    bool available =
-        peer_conn != NULL && peer_available && k_uptime_get() - peer_sample_ms < PEER_TTL_MS;
+    bool available = peer_fresh_locked();
     if (available) {
         *state = peer_state;
     }
@@ -97,9 +101,18 @@ bool zmk_split_battery_get_peer(struct zmk_split_battery_state *state) {
 }
 
 static void notify_peer_state(struct k_work *work) {
-    struct zmk_split_battery_state state;
+    /* A valid echo proves that behavior commands can reach this session.
+     * Disconnect and reconnect notifications may coalesce before this runs.
+     */
+    k_spinlock_key_t key = k_spin_lock(&peer_lock);
+    bool available = peer_fresh_locked();
+    bool first_sample = available && peer_needs_sync;
+    if (first_sample) {
+        peer_needs_sync = false;
+    }
+    k_spin_unlock(&peer_lock, key);
     raise_zmk_split_battery_state_changed((struct zmk_split_battery_state_changed){
-        .available = zmk_split_battery_get_peer(&state),
+        .available = available, .first_sample = first_sample,
     });
 }
 
@@ -165,6 +178,7 @@ static void telemetry_connected(struct bt_conn *conn, uint8_t err) {
     peer_session = nonce;
     peer_conn = conn;
     peer_available = false;
+    peer_needs_sync = true;
     k_spin_unlock(&peer_lock, key);
     queue_peer_changed();
 }
@@ -223,6 +237,7 @@ static void telemetry_tick(struct k_work *work) {
 
 #include <hal/nrf_power.h>
 #include <zmk/battery.h>
+#include <zmk/events/split_peripheral_status_changed.h>
 
 static struct k_spinlock session_lock;
 static uint32_t session_nonce;
@@ -233,6 +248,20 @@ static int64_t last_sent_ms;
 static bool sent_once;
 
 bool zmk_split_battery_get_peer(struct zmk_split_battery_state *state) { return false; }
+
+static int split_status_changed(const zmk_event_t *eh) {
+    const struct zmk_split_peripheral_status_changed *status =
+        as_zmk_split_peripheral_status_changed(eh);
+    if (status && !status->connected) {
+        k_spinlock_key_t key = k_spin_lock(&session_lock);
+        session_nonce = 0;
+        k_spin_unlock(&session_lock, key);
+    }
+    return ZMK_EV_EVENT_BUBBLE;
+}
+
+ZMK_LISTENER(split_battery_status, split_status_changed);
+ZMK_SUBSCRIPTION(split_battery_status, zmk_split_peripheral_status_changed);
 
 void zmk_split_battery_set_session(uint32_t nonce) {
     if (nonce == 0) {

@@ -30,8 +30,9 @@ Kconfig-valid reset configurations. Disabled-runtime builds are tested separatel
 below. Builds use `-Wall -Wextra -Werror` and no optimization, and provide no
 implementations for opposite-role APIs. Role-specific fake headers reject
 wrong-role imports. Preprocessed-source checks also guard against central
-battery/nRF dependencies, peripheral connection/event-accessor/random/central
-transport dependencies, and USB API dependencies. A comment-stripped source
+battery/nRF dependencies, peripheral Bluetooth connection/random/central
+transport dependencies, and USB API dependencies. The peripheral uses only
+its local split status event accessor. A comment-stripped source
 check catches USB config tokens that preprocessing would otherwise erase.
 
 ## Coverage
@@ -49,6 +50,8 @@ check catches USB config tokens that preprocessing would otherwise erase.
   Invalid input does not replace or refresh a sample. Same-value heartbeats do.
   Periodic expiry queues exactly one invalidation event until new input arrives.
 - Split-role LE connection callbacks clear validity on connect/disconnect.
+  Exactly the first fresh notification in each session signals readiness for
+  layer-color sync, even if connection changes coalesce before dispatch.
   Host BLE peripheral-role callbacks, failed connections, non-LE connections,
   failed connection-info lookups, and unmatched disconnects are ignored.
   Disconnected input cannot become valid. Retained old input delivered **after**
@@ -75,6 +78,9 @@ check catches USB config tokens that preprocessing would otherwise erase.
   immediately. Repeated handshakes do not reset the heartbeat clock. A handshake
   arriving during submission cannot mix code/value tokens or lose its immediate
   reschedule; only the worker changes last-sent state.
+- A peripheral disconnect clears the session. Reconnecting alone does not restart
+  transmission. A host stand-in for ZMK's global activity listener exercises the
+  filter on both roles with two hours of heartbeats and unrelated input events.
 - Raw nRF VBUS controls charging independently of USB/BLE config flags. One-second
   polls report changes and accepted packets reset the ten-second heartbeat clock.
 - Queue errors on the first packet, a change, or a heartbeat retry on the next
