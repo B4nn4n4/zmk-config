@@ -1,4 +1,4 @@
-"""Compile the actual one-shot code with simulated nRF GPIO, USB, timer and I2C."""
+"""Compile the Hatsu charge controllers with simulated nRF GPIO, USB, timer and I2C."""
 
 from pathlib import Path
 import re
@@ -21,7 +21,14 @@ class HatsuPulseTest(unittest.TestCase):
     def test_managed_charge(self):
         self.compile_and_run("hatsu_charger", "hatsu_charge_control")
 
-    def compile_and_run(self, module, harness):
+    def test_auto_charge(self):
+        matrix = (ROOT / "build-hatsu-debug.yaml").read_text()
+        self.assertEqual(matrix.count("CONFIG_HATSU_USB_AUTO_CHARGE=y"), 1)
+        self.assertIn("artifact-name: hatsu-left-auto-charge-debug", matrix)
+        self.compile_and_run("hatsu_charger", "hatsu_charge_control",
+                             "-DCONFIG_HATSU_USB_AUTO_CHARGE=1")
+
+    def compile_and_run(self, module, harness, *flags):
         with tempfile.TemporaryDirectory() as tmp:
             src = (ROOT / f"src/{module}.c").read_text()
             for header in re.findall(r'#include <((?:zephyr|hal|zmk)/[^>]+)>', src):
@@ -29,7 +36,7 @@ class HatsuPulseTest(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.touch()
             binary = Path(tmp) / harness
-            subprocess.run(["gcc", "-std=c11", "-Wall", "-Werror", "-Wno-unused-function",
+            subprocess.run(["gcc", *flags, "-std=c11", "-Wall", "-Werror", "-Wno-unused-function",
                             "-I", tmp, "-I", ROOT, ROOT / f"tests/{harness}.c", "-o", binary],
                            check=True)
             subprocess.run([binary], check=True)

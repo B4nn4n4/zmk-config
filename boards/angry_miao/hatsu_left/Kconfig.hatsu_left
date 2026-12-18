@@ -18,5 +18,13 @@ config HATSU_USB_CHARGER
     depends on !HATSU_P109_TEST
     help
       Use the SGM41511 and P1.09 on the left half with an enumerated USB host.
-      Requires a verified stop check before an encrypted charging request.
-      Never starts charging at boot or when a cable is connected.
+      Requires a verified stop check. By default an encrypted request
+      is needed to start each step.
+
+config HATSU_USB_AUTO_CHARGE
+    bool "Start left USB charging after a battery-to-USB transition"
+    depends on HATSU_USB_CHARGER
+    help
+      Run the stop check and charge once per physical connection to a
+      configured USB host. Requires a valid battery-only sample first.
+      Bluetooth is optional and can always request a stop.

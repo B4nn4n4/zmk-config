@@ -63,6 +63,11 @@ esac
             self.assertIn("WriteValue aya{sv} " + str(len(value)) + " " +
                           " ".join(map(str, value)) + " 1 type s request", result.stdout)
 
+    def test_automatic_control_states(self):
+        for state, name in enumerate(("armed", "settling", "replug"), start=9):
+            result = self.read([state, 0, 1] + [0] * 17, "--control")
+            self.assertTrue(result.stdout.startswith(name + " 0s reason=ok"), result.stdout)
+
     def test_voltage_unchanged(self):
         self.assertEqual(self.read([]).stdout, "3277 mV\n")
 

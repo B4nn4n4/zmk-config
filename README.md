@@ -188,9 +188,9 @@ charge fault field for a charging safety timer expiry.
 
 ### Supervised left USB charging
 
-Only the manual `hatsu-left-charge-debug.uf2` image enables this experiment.
-Use the left Hatsu with its intact 3.8 V, 5000 mAh pack rated for 4.35 V,
-an enumerated USB data connection and an encrypted Bluetooth connection.
+Two left-only debug images support the original 3.8 V, 5000 mAh pack
+rated for 4.35 V. Both require an enumerated USB data connection. Use an
+encrypted Bluetooth connection for the commands below.
 Keep Qi disconnected. Never connect or remove the pack with external power
 present. Keep the keyboard under observation throughout the test. Unplug
 USB immediately if charging resumes unexpectedly or the pack gets hot.
@@ -201,6 +201,27 @@ sinks it under an interrupt timer. Wiring is inferred from stock R1.00.26
 and the earlier pulse. A reset or bootloader can release the pin before
 the application starts. This is not a hardware interlock. Voltage alone
 cannot prove that a pack is installed.
+
+#### Automatic USB start
+
+Only `hatsu-left-auto-charge-debug.uf2` enables `CONFIG_HATSU_USB_AUTO_CHARGE`.
+Wake the left half on battery alone and allow a few seconds for the
+`armed` state. The controller checks for no charger input and a voltage
+from 3.100 V to below 4.108 V. A boot with USB attached shows `replug`.
+Disconnect USB, let the board run on battery, then reconnect.
+
+After USB enumeration the controller waits two seconds, performs the
+one-second 60 mA probe and the 55-second stop check, then starts charging
+at the limits below. No Bluetooth connection or start command is needed.
+`host/hatsu-voltage.sh --control` reports progress. Only `--stop` is
+accepted as a write. A stop, USB suspend/reset or normal completion leaves
+charging off until a fresh battery-to-USB transition. A fault locks out
+further starts even after replugging. Disconnect power and investigate.
+The six-hour session limit can stop charging before this pack is full.
+
+#### Manual start
+
+Use `hatsu-left-charge-debug.uf2` for the manual sequence.
 
 1. Read `host/hatsu-voltage.sh --control`. Expect idle, P1.09 high,
    valid telemetry, REG01 0A, a plausible cell reading and REG08 phase off.
@@ -221,8 +242,9 @@ cannot prove that a pack is installed.
    No automatic restart. Investigate any locked state with power removed.
 
 The encrypted control UUID is `122b16e4-2904-40d1-973e-ab0d508967fd`.
-Reading it never starts a test. REG09 is reserved for preflight, watchdog
-checks and fault diagnosis, so the separate `--faults` command is unavailable.
+Reading it never starts a test. The controller reserves REG09 for start
+checks and fault diagnosis. Periodic samples and watchdog service skip
+REG09, and the separate `--faults` command is unavailable.
 The control snapshot reports the captured pair. The left LED, USB charging
 bit and BLE charge state use the charger phase on this build. The right
 half and ordinary builds retain their previous behavior.
