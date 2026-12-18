@@ -39,45 +39,6 @@ static int read_register(const struct device *dev, uint8_t reg, uint16_t *value)
     return 0;
 }
 
-static int write_register(const struct device *dev, uint8_t reg, uint16_t value) {
-
-    if (k_is_in_isr()) {
-        return -EWOULDBLOCK;
-    }
-
-    struct cw2015_config *config = (struct cw2015_config *)dev->config;
-
-    uint8_t data[2] = {0};
-    sys_put_be16(value, &data[0]);
-
-    return i2c_burst_write_dt(&config->i2c_bus, reg, &data[0], sizeof(data));
-}
-
-static int set_sleep_enabled(const struct device *dev, bool sleep) {
-
-    struct cw2015_drv_data *const drv_data = (struct cw2015_drv_data *const)dev->data;
-    k_sem_take(&drv_data->lock, K_FOREVER);
-
-    int err;
-
-    uint16_t tmp = 0;
-
-    if (sleep) {
-        tmp |= 0xC0;
-    }
-
-    err = write_register(dev, REG_MODE, tmp);
-    if (err != 0) {
-        goto done;
-    }
-
-    LOG_DBG("sleep mode %s", sleep ? "enabled" : "disabled");
-
-done:
-    k_sem_give(&drv_data->lock);
-    return err;
-}
-
 static int cw2015_sample_fetch(const struct device *dev, enum sensor_channel chan) {
 
     struct cw2015_drv_data *const drv_data = dev->data;
@@ -95,7 +56,9 @@ static int cw2015_sample_fetch(const struct device *dev, enum sensor_channel cha
                 (unsigned int)drv_data->raw_state_of_charge,
                 (unsigned int)(drv_data->raw_state_of_charge >> 8),
                 (unsigned int)(((drv_data->raw_state_of_charge & 0xFF) * 100) / 256));
-        goto done;
+        if (chan != SENSOR_CHAN_ALL) {
+            goto done;
+        }
     }
     if (chan == SENSOR_CHAN_GAUGE_VOLTAGE || chan == SENSOR_CHAN_VOLTAGE ||
         chan == SENSOR_CHAN_ALL) {
@@ -106,7 +69,9 @@ static int cw2015_sample_fetch(const struct device *dev, enum sensor_channel cha
         }
         LOG_DBG("read vcell: raw=%u, voltage=%u mV", (unsigned int)drv_data->raw_vcell,
                 (unsigned int)(((uint32_t)drv_data->raw_vcell * 305) / 1000));
-        goto done;
+        if (chan != SENSOR_CHAN_ALL) {
+            goto done;
+        }
     }
     if (chan == SENSOR_CHAN_GAUGE_TIME_TO_EMPTY || chan == SENSOR_CHAN_ALL) {
         err = read_register(dev, REG_REMAINING_RUN_TIME, &drv_data->remaining_run_time);
@@ -178,7 +143,12 @@ static int cw2015_init(const struct device *dev) {
     k_sem_init(&drv_data->lock, 1, 1);
 
     // bring the device out of sleep
-    set_sleep_enabled(dev, false);
+    // MODE is one byte. A 16-bit write would also touch the next register.
+    int err = i2c_reg_write_byte_dt(&config->i2c_bus, REG_MODE, 0);
+    if (err) {
+        LOG_ERR("Failed to wake CW2015: %d", err);
+        return err;
+    }
 
     LOG_INF("device initialised at 0x%x", config->i2c_bus.addr);
 

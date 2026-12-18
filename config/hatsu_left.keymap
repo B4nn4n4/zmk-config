@@ -43,15 +43,6 @@
             display-name = "Layer Color Relay";
             #binding-cells = <0>;
         };
-
-        bmm: balanced_mouserow_mods {
-            compatible = "zmk,behavior-hold-tap";
-            #binding-cells = <2>;
-            tapping-term-ms = <200>;
-            quick-tap-ms = <0>;
-            flavor = "balanced";
-            bindings = <&kp>, <&mkp>;
-        };
     };
 
     combos {
@@ -83,7 +74,7 @@
     keymap {
         compatible = "zmk,keymap";
 
-        /* 0: Colemak (plain) base — default; flip to QWERTY via chord or &tog on SYSTEM */
+        /* 0: Colemak (plain) base — default; flip to QWERTY via chord or &to on SYSTEM */
         layer_0 {
             label = "colemak";
             bindings = <
@@ -97,7 +88,7 @@
             >;
         };
 
-        /* 1: QWERTY base — toggle via chord (Q+P) or &tog BASE_QWERTY on SYSTEM */
+        /* 1: QWERTY base — toggle via chord (Q+P) or &to BASE_QWERTY on SYSTEM */
         layer_1 {
             label = "qwerty";
             bindings = <
@@ -129,7 +120,7 @@
         layer_3 {
             label = "raise";
             bindings = <
-                &none &kp ESC &kp HOME &kp UP &kp END &none &bootloader &tog 6 &tog 7 &none &kp DEL &none
+                &none &kp ESC &kp HOME &kp UP &kp END &none &bootl &tog 6 &tog 7 &none &kp DEL &none
                 &none &kp TAB &kp LEFT &kp DOWN &kp RIGHT &none &none &kp LCTRL &kp LGUI &kp LALT &bhm LSHIFT K_CMENU &none
                 &none &none &kp C_PREV &kp C_PP &kp C_NEXT &none &sys_reset &bt BT_SEL 0 &bt BT_SEL 1 &bt BT_SEL 2 &bt BT_SEL 3 &bt BT_CLR
                                 &trans &trans                           &trans &trans
@@ -142,8 +133,8 @@
         layer_4 {
             label = "system";
             bindings = <
-                &bl BL_TOG &bat &sys_reset &bootl &bt BT_CLR &trans               &trans &bt BT_CLR &bootl &sys_reset &bat &bl BL_TOG
-                &bt BT_NXT &tog 1 &tog 0 &trans &trans &trans &trans &trans &trans &trans &trans &trans
+                &bl BL_TOG &bat &sys_reset &bootl &bt BT_CLR &studio_unlock       &trans &bt BT_CLR &bootl &sys_reset &bat &bl BL_TOG
+                &bt BT_NXT &to BASE_QWERTY &to BASE_COLEMAK &trans &trans &trans &trans &trans &trans &trans &trans &trans
                 &bt BT_PRV &trans &trans &trans &trans &trans               &trans &trans &trans &trans &trans &trans
                                &trans &trans                                    &trans &trans
                                &trans &trans                                    &trans &trans
@@ -182,10 +173,10 @@
             label = "fusion";
             bindings = <
                 &none &kp Q &kp W &kp E &kp R &kp T            &kp Y &kp U &kp I &kp O &kp P &none
-                &none  &bmm A RS(MCLK)  &bhm LALT S  &bhm LGUI D  &bhm LCTRL F  &kp G      &kp H  &bhm LCTRL J  &bhm LGUI K  &bhm LALT L  &bhm LSHIFT SEMICOLON &none
+                &none  &bmm MCLK A  &bhm LALT S  &bhm LGUI D  &bhm LCTRL F  &kp G      &kp H  &bhm LCTRL J  &bhm LGUI K  &bhm LALT L  &bhm LSHIFT SEMICOLON &none
                 &none  &kp Z  &kp X  &kp C  &kp V  &kp B          &kp N  &kp M  &kp COMMA  &kp DOT  &kp FSLH &none
                                 &none &none                                    &kp LBKT &kp RBKT
-                                &lt LOWER SPACE &none                          &lt RAISE BSPC &lt SYSTEM ENTER
+                                &lt LOWER SPACE &to BASE_COLEMAK                          &lt RAISE BSPC &lt SYSTEM ENTER
                                 &none &none                                    &none &none
                                 &mo SYSTEM &mo RAISE                            &mo MOUSE &mo SYSTEM
             >;

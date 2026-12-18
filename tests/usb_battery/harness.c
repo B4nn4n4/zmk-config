@@ -367,6 +367,16 @@ int main(int argc, char **argv) {
     if (strcmp(test, "init") == 0) { init_ok(); }
     else if (sscanf(test, "init-%d-%15s", &i, kind) == 2) { test_init_failure(i, kind); }
     else if (strcmp(test, "get-report") == 0) { test_get_report(); }
+    else if (strcmp(test, "capacities") == 0) {
+        init_ok();
+        peer_available = true;
+        for (int level = 0; level <= 100; level++) {
+            percentage = level;
+            peer_state.level = 100 - level;
+            run_work();
+            printf("%u %u\n", endpoints[0].outstanding[1], endpoints[1].outstanding[1]);
+        }
+    }
     else if (strcmp(test, "reset-config") == 0) {
         init_ok();
         peer_available = false;

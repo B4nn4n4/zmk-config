@@ -7,6 +7,7 @@
 
 struct zmk_split_battery_state_changed {
     bool available;
+    bool first_sample; /* First valid notification after the session challenge. */
 };
 
 ZMK_EVENT_DECLARE(zmk_split_battery_state_changed);
