@@ -17,9 +17,12 @@
     BT_UUID_DECLARE_128(BT_UUID_128_ENCODE(0x319219d2, 0xce0e, 0x4ef0, 0x9b1e, 0xc2f31e8986be))
 #define CHARGER_UUID \
     BT_UUID_DECLARE_128(BT_UUID_128_ENCODE(0xec27a97a, 0x0b27, 0x4dee, 0x897b, 0x9162841f97b9))
+#define FAULTS_UUID \
+    BT_UUID_DECLARE_128(BT_UUID_128_ENCODE(0x4399354c, 0xc656, 0x4491, 0xaa48, 0x6ab6b8f9de77))
 
 #define SAMPLE_SECONDS 10
 #define SGM41511_ADDR 0x6b
+#define SGM41511_FAULT 0x09
 static const struct device *const gauge = DEVICE_DT_GET(DT_CHOSEN(zmk_battery));
 static const struct device *const bus = DEVICE_DT_GET(DT_BUS(DT_CHOSEN(zmk_battery)));
 
@@ -39,15 +42,19 @@ static uint16_t cell_mv;
 static struct charger_sample charger;
 static int64_t sampled_at;
 
-static struct charger_sample sample_charger(void) {
-    struct charger_sample sample = {.result = ID_READ_FAILED};
+static enum charger_result identify_charger(uint8_t *id) {
     if (!device_is_ready(bus) ||
-        i2c_reg_read_byte(bus, SGM41511_ADDR, charger_regs[0], &sample.values[0]) != 0) {
-        return sample;
+        i2c_reg_read_byte(bus, SGM41511_ADDR, charger_regs[0], id) != 0) {
+        return ID_READ_FAILED;
     }
     /* Check PN and SGMPART, ignoring revision and reset bits. */
-    if ((sample.values[0] & 0x7c) != 0x14) {
-        sample.result = UNKNOWN_PART;
+    return (*id & 0x7c) == 0x14 ? SAMPLE_OK : UNKNOWN_PART;
+}
+
+static struct charger_sample sample_charger(void) {
+    struct charger_sample sample = {0};
+    sample.result = identify_charger(&sample.values[0]);
+    if (sample.result != SAMPLE_OK) {
         return sample;
     }
     for (size_t i = 1; i < ARRAY_SIZE(charger_regs); i++) {
@@ -56,8 +63,59 @@ static struct charger_sample sample_charger(void) {
             return sample;
         }
     }
-    sample.result = SAMPLE_OK;
     return sample;
+}
+
+/* Only the encrypted fault characteristic requests this pair, once per boot.
+ * Even a failed transfer may consume history, so never retry automatically. */
+enum fault_state {
+    FAULT_IDLE, FAULT_PENDING, FAULT_OK, FAULT_ID_ERROR, FAULT_HISTORY_ERROR, FAULT_CURRENT_ERROR
+};
+struct fault_pair {
+    uint8_t state;
+    uint8_t history;
+    uint8_t current;
+};
+BUILD_ASSERT(sizeof(struct fault_pair) == 3);
+static struct fault_pair faults;
+
+static void capture_faults(struct k_work *work) {
+    struct fault_pair pair = {.state = FAULT_ID_ERROR};
+    uint8_t id;
+    if (identify_charger(&id) == SAMPLE_OK) {
+        /* SGM41511 requires two consecutive single-register reads. The
+         * temperature bits reflect the TS input at each read, even the first. */
+        if (i2c_reg_read_byte(bus, SGM41511_ADDR, SGM41511_FAULT, &pair.history) != 0) {
+            pair.state = FAULT_HISTORY_ERROR;
+        } else if (i2c_reg_read_byte(bus, SGM41511_ADDR, SGM41511_FAULT, &pair.current) != 0) {
+            pair.state = FAULT_CURRENT_ERROR;
+        } else {
+            pair.state = FAULT_OK;
+        }
+    }
+    k_spinlock_key_t key = k_spin_lock(&sample_lock);
+    faults = pair;
+    k_spin_unlock(&sample_lock, key);
+}
+K_WORK_DEFINE(fault_work, capture_faults);
+
+static ssize_t read_faults(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
+                           uint16_t len, uint16_t offset) {
+    k_spinlock_key_t key = k_spin_lock(&sample_lock);
+    bool start = faults.state == FAULT_IDLE && offset == 0 && len > 0;
+    if (start) {
+        faults.state = FAULT_PENDING;
+    }
+    struct fault_pair pair = faults;
+    k_spin_unlock(&sample_lock, key);
+
+    if (start && k_work_submit_to_queue(zmk_workqueue_lowprio_work_q(), &fault_work) < 0) {
+        key = k_spin_lock(&sample_lock);
+        faults.state = FAULT_IDLE;
+        k_spin_unlock(&sample_lock, key);
+        return BT_GATT_ERR(BT_ATT_ERR_UNLIKELY);
+    }
+    return bt_gatt_attr_read(conn, attr, buf, len, offset, &pair, sizeof(pair));
 }
 
 static void sample_voltage(struct k_work *work);
@@ -118,7 +176,9 @@ BT_GATT_SERVICE_DEFINE(zz_hatsu_voltage, BT_GATT_PRIMARY_SERVICE(VOLTAGE_SERVICE
                        BT_GATT_CHARACTERISTIC(CELL_MV_UUID, BT_GATT_CHRC_READ,
                                               BT_GATT_PERM_READ_ENCRYPT, read_voltage, NULL, NULL),
                        BT_GATT_CHARACTERISTIC(CHARGER_UUID, BT_GATT_CHRC_READ,
-                                              BT_GATT_PERM_READ_ENCRYPT, read_charger, NULL, NULL));
+                                              BT_GATT_PERM_READ_ENCRYPT, read_charger, NULL, NULL),
+                       BT_GATT_CHARACTERISTIC(FAULTS_UUID, BT_GATT_CHRC_READ,
+                                              BT_GATT_PERM_READ_ENCRYPT, read_faults, NULL, NULL));
 
 static int voltage_init(void) {
     k_work_schedule_for_queue(zmk_workqueue_lowprio_work_q(), &voltage_work, K_NO_WAIT);

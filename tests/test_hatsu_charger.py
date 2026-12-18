@@ -20,6 +20,7 @@ class HatsuChargerTest(unittest.TestCase):
         for name, uuid in [
             ("voltage", "319219d2-ce0e-4ef0-9b1e-c2f31e8986be"),
             ("charger", "ec27a97a-0b27-4dee-897b-9162841f97b9"),
+            ("faults", "4399354c-c656-4491-aa48-6ab6b8f9de77"),
         ]:
             objects[f"{device}/service1/{name}"] = {
                 "org.bluez.GattCharacteristic1": {"UUID": {"data": uuid}}
@@ -31,6 +32,12 @@ case "$*" in
     *GetManagedObjects*) echo "$OBJECTS" ;;
     *service1/voltage*ReadValue*) echo '{"data":[[205,12]]}' ;;
     *service1/charger*ReadValue*) echo "$CHARGER" ;;
+    *service1/faults*ReadValue*)
+        if mkdir "$0.pending" 2>/dev/null; then
+            echo '{"data":[[1,0,0]]}'
+        else
+            echo "$CHARGER"
+        fi ;;
     *) exit 1 ;;
 esac
 """)
@@ -41,6 +48,25 @@ esac
 
     def test_voltage_unchanged(self):
         self.assertEqual(self.read([]).stdout, "3277 mV\n")
+
+    def test_fault_history_and_current(self):
+        result = self.read([2, 0xFE, 0x05], "--faults")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        history, current = result.stdout.splitlines()
+        self.assertIn("History REG09=0xFE | watchdog expired=1 boost fault=1", history)
+        self.assertIn("safety timer expired battery overvoltage=1 NTC at read=hot", history)
+        self.assertIn("REG09=0x05 | watchdog expired=0 boost fault=0", current)
+        self.assertIn("charge fault=none battery overvoltage=0 NTC at read=cold", current)
+
+    def test_fault_read_errors(self):
+        for data in ([3, 0, 0], [4, 0, 0], [2, 0], [2, -1, 0]):
+            result = self.read(data, "--faults")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(result.stdout)
+        partial = self.read([5, 0x20, 0], "--faults")
+        self.assertNotEqual(partial.returncode, 0)
+        self.assertIn("thermal shutdown", partial.stdout)
+        self.assertNotIn("At capture", partial.stdout)
 
     def test_capture(self):
         result = self.read(SAMPLE, "--charger")
