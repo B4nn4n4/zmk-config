@@ -38,7 +38,12 @@ no local toolchain here.
 - `dts/hatsu_physical_layout.dtsi` — 52-key layout (centi-keyunits, centi-degrees)
 - `drivers/led/aw20216s.c` — LED driver; children ordered = LED numbers, `index` prop =
   PWM register. Callers pass child **ordinal** (`DT_NODE_CHILD_IDX`)
-- `drivers/sensor/cw2015/` — fuel gauge (read-only; no charge control exists)
+- `drivers/sensor/cw2015/` — read-only fuel gauge. The left debug build also
+  checks the separate SGM41511 at 0x6B on this bus in `src/hatsu_ble_voltage.c`.
+  Keep routine diagnostics read-only. Periodic reads must skip REG09. The explicit
+  fault request and supervised P1.09 test share one cached fault pair per boot.
+  The P1.09 experiment is retired. Pin release and a zero-current setting did
+  not ensure a sustained stop. Keep it out of the debug matrix and off by default.
 - `src/` — backlight-map (custom `zmk_backlight_*` impl), battery_indicator, behaviors.
   Battery indicator doubles as the layer RGB display: per-layer colors live in a
   top-level `layer_colors` node in the keymap (`compatible = "zmk,layer-colors"`, one
@@ -177,10 +182,10 @@ no local toolchain here.
 ## Hardware reference
 
 - Per half: AW20216S (SPI) driving 26 white backlight LEDs + 4 RGB LEDs (battery bar),
-  CW2015 fuel gauge (I2C), no reset button, no charge-control interface found
+  CW2015 fuel gauge (I2C), no reset button. See the left debug charger probe above.
 - Sleep: upstream `CONFIG_ZMK_SLEEP=y` keeps the central awake while USB/charging
-  is present (ZMK's `is_usb_power_present()` guard), so the host never deasserts
-  VBUS and overnight USB charging completes. This does NOT prove the same guard
+  is present (ZMK's `is_usb_power_present()` guard). USB presence alone cannot
+  establish charging progress. This does NOT prove the same guard
   works on a peripheral with no ZMK USB stack. Raw-VBUS telemetry does not change
   sleep policy or add a wake source; a sleeping peripheral stops sending. Qi
   charging is NOT detected by either path but still charges during deep sleep via

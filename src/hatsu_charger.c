@@ -1,0 +1,522 @@
+/* SPDX-License-Identifier: MIT */
+/* Left Hatsu, SGM41511, configured USB host only. The pin must never float:
+ * on this board with P1.09 disconnected the charger restarted at watchdog expiry.
+ * Keep a weak pull-up on the line and sink it only under a short renewable timer.
+ */
+#include <string.h>
+#include <hal/nrf_power.h>
+#include <zephyr/bluetooth/gatt.h>
+#include <zephyr/bluetooth/uuid.h>
+#include <zephyr/drivers/i2c.h>
+#include <zephyr/drivers/sensor.h>
+#include <zephyr/init.h>
+#include <zephyr/kernel.h>
+#include <zephyr/sys/byteorder.h>
+#include <zmk/hatsu_charger.h>
+#include <zmk/usb.h>
+#include <zmk/events/usb_conn_state_changed.h>
+#include <zephyr/bluetooth/conn.h>
+#include <zephyr/sys/atomic.h>
+#include <zmk/workqueue.h>
+
+BUILD_ASSERT(IS_ENABLED(CONFIG_BOARD_HATSU_LEFT_NRF52840_ZMK));
+BUILD_ASSERT(CONFIG_USB_MAX_POWER == 250); /* USB 2.0 bMaxPower units are 2 mA. */
+BUILD_ASSERT(CONFIG_ZMK_LOW_PRIORITY_THREAD_STACK_SIZE >= 2048);
+ZMK_EVENT_IMPL(hatsu_charge_changed);
+
+#define PIN 9
+#define PULL_UP (GPIO_PIN_CNF_PULL_Pullup << GPIO_PIN_CNF_PULL_Pos)
+#define SINK_LOW                                                                                   \
+    (PULL_UP | GPIO_PIN_CNF_DIR_Output | (GPIO_PIN_CNF_DRIVE_S0D1 << GPIO_PIN_CNF_DRIVE_Pos))
+#define SGM_ADDR 0x6b
+#define WATCHDOG_RESET BIT(6)
+#define CHARGE_ENABLE BIT(4)
+#define PHASE(reg) (((reg) >> 3) & 3)
+#define USB_BUDGET 0x03  /* REG00. 400 mA, below the configured 500 mA allowance. */
+#define IDLE_BUDGET 0x00 /* 100 mA */
+#define FAST 0x85        /* REG02. 5 x 60 mA, preserving the default boost limit. */
+#define CHECK 0x81       /* 60 mA */
+#define INHIBIT 0x0a     /* REG01. Default VSYS, CHG_CONFIG and OTG both off. */
+#define ENABLE (INHIBIT | CHARGE_ENABLE)
+#define CHECK_HOLD_MS 55000
+#define USB_SETTLE_MS 2000
+#define RECHARGE_MV 4108 /* REG04 0x58, VREG minus the 100 mV recharge threshold. */
+#define SESSION_MS (6LL * 60 * 60 * 1000)
+
+static const bool automatic = IS_ENABLED(CONFIG_HATSU_USB_AUTO_CHARGE);
+static const struct device *const gauge = DEVICE_DT_GET(DT_CHOSEN(zmk_battery));
+static const struct device *const bus = DEVICE_DT_GET(DT_BUS(DT_CHOSEN(zmk_battery)));
+
+enum mode {
+    NO_USB,
+    IDLE,
+    PROBING,
+    VERIFYING,
+    READY,
+    CHARGING,
+    STOPPING,
+    DONE,
+    LOCKED,
+    ARMED,
+    SETTLING,
+    REPLUG
+};
+enum reason { OK, IO, PIN_ERROR, POWER, CELL, FAULT, CONFIG_ERROR, PHASE_ERROR, TIMEOUT, STALLED };
+enum command { NONE, VERIFY, START, STOP };
+
+/* Single ATT packet. All multibyte values use little-endian wire order. */
+struct status {
+    uint8_t mode, reason, high, status, power, config, input, current, preterm, target, timer;
+    uint8_t history, fault, probe_phase, mv[2], seconds[2], kicks, valid;
+};
+BUILD_ASSERT(sizeof(struct status) == 20);
+
+static struct status live, published;
+static struct k_spinlock lock;
+static atomic_t request, expired, charging, session_active;
+static int64_t entered, next_kick;
+
+bool hatsu_charge_active(void) { return atomic_get(&charging) != 0; }
+
+static void pin_off(void) { NRF_P1->PIN_CNF[PIN] = PULL_UP; }
+static bool pin_high(void) { return (NRF_P1->IN & BIT(PIN)) != 0; }
+static bool vbus(void) { return nrf_power_usbregstatus_vbusdet_get(NRF_POWER); }
+static bool configured(void) {
+    return vbus() && zmk_usb_is_hid_ready() && zmk_usb_get_status() != USB_DC_SUSPEND;
+}
+
+static int init_gate(void) {
+    pin_off();
+    NRF_P1->OUTCLR = BIT(PIN);
+    return 0;
+}
+SYS_INIT(init_gate, PRE_KERNEL_1, 50);
+
+/* This ISR does not need the workqueue, BLE, or a functioning I2C controller. */
+static void expire(struct k_timer *timer) {
+    pin_off();
+    atomic_set(&expired, 1);
+}
+K_TIMER_DEFINE(gate_timer, expire, NULL);
+
+static void disarm(void) {
+    pin_off();
+    k_timer_stop(&gate_timer);
+}
+
+static bool read_reg(uint8_t reg, uint8_t *value) {
+    return i2c_reg_read_byte(bus, SGM_ADDR, reg, value) == 0;
+}
+
+static bool identified(void) {
+    uint8_t id;
+    return device_is_ready(bus) && read_reg(0x0b, &id) && (id & 0x7c) == 0x14;
+}
+
+static bool set_reg(uint8_t reg, uint8_t value) {
+    uint8_t actual;
+    if (i2c_reg_write_byte(bus, SGM_ADDR, reg, value) != 0 || !read_reg(reg, &actual)) {
+        return false;
+    }
+    /* WD_RST is self clearing. Never touch REG05 or reset the chip. */
+    return actual == (reg == 1 ? value & ~WATCHDOG_RESET : value);
+}
+
+static uint16_t millivolts(void) {
+    struct sensor_value v;
+    if (!device_is_ready(gauge) || sensor_sample_fetch_chan(gauge, SENSOR_CHAN_VOLTAGE) ||
+        sensor_channel_get(gauge, SENSOR_CHAN_VOLTAGE, &v)) {
+        return 0;
+    }
+    return v.val1 * 1000 + v.val2 / 1000;
+}
+
+/* REG09 is intentionally absent. Only the preflight and fault paths
+ * consume fault history. Never use a partial snapshot to enable the gate. */
+static bool sample(void) {
+    live.valid = 0;
+    live.high = pin_high();
+    sys_put_le16(millivolts(), live.mv);
+    uint8_t reg6, reg7;
+    if (!identified() || !read_reg(8, &live.status) || !read_reg(10, &live.power) ||
+        !read_reg(0, &live.input) || !read_reg(1, &live.config) || !read_reg(2, &live.current) ||
+        !read_reg(3, &live.preterm) || !read_reg(4, &live.target) || !read_reg(5, &live.timer) ||
+        !read_reg(6, &reg6) || !read_reg(7, &reg7)) {
+        return false;
+    }
+    live.valid = 1;
+    return reg6 == 0x66 && reg7 == 0x4c && live.timer == 0x9f && live.target == 0x58 &&
+           (live.config & ~CHARGE_ENABLE) == INHIBIT;
+}
+
+static bool fault_pair(void) { return read_reg(9, &live.history) && read_reg(9, &live.fault); }
+
+static enum reason health(void) {
+    uint16_t mv = sys_get_le16(live.mv);
+    if (!live.valid)
+        return IO;
+    if (!configured() || (live.status & 0xe6) != 0x44 || (live.power & 0xc4) != 0x80)
+        return POWER;
+    if (mv < 3100 || mv > 4250)
+        return CELL;
+    return OK;
+}
+
+static void transition(enum mode mode) {
+    live.mode = mode;
+    if (mode == NO_USB || mode == DONE || mode == LOCKED || mode == STOPPING)
+        atomic_set(&session_active, 0);
+    entered = k_uptime_get();
+}
+
+static void fail(enum reason why) {
+    disarm();
+    if (live.mode != LOCKED) {
+        live.reason = why;
+        transition(LOCKED);
+    }
+    if (identified()) {
+        set_reg(1, INHIBIT);
+        set_reg(0, IDLE_BUDGET);
+        if (why == PHASE_ERROR || why == POWER)
+            fault_pair();
+    }
+}
+
+static bool matches(bool probe) {
+    return live.config == ENABLE && live.input == (probe ? IDLE_BUDGET : USB_BUDGET) &&
+           live.current == (probe ? CHECK : FAST) && live.preterm == 0;
+}
+
+static bool service_watchdog(void) {
+    if (k_uptime_get() < next_kick)
+        return true;
+    if (!set_reg(1, ENABLE | WATCHDOG_RESET))
+        return false;
+    next_kick = k_uptime_get() + 8000;
+    live.kicks++;
+    return true;
+}
+
+static void begin(bool probe) {
+    if (!live.high || PHASE(live.status) || health() != OK) {
+        fail(!live.high ? PIN_ERROR : PHASE_ERROR);
+        return;
+    }
+    if (!fault_pair()) {
+        fail(IO);
+        return;
+    }
+    /* A past input transient can be cleared. Reject safety and battery faults. */
+    if ((live.fault & 0x7f) || (live.history & 0x6f)) {
+        fail(FAULT);
+        return;
+    }
+    /* Gate stays high and charging inhibited throughout configuration. Keep
+     * the 4.208 V target, 4.5 V VINDPM, termination, JEITA and six-hour timer.
+     * REG03=0 sets both precharge and termination current to 60 mA. */
+    if (!set_reg(1, INHIBIT | WATCHDOG_RESET) || !set_reg(0, probe ? IDLE_BUDGET : USB_BUDGET) ||
+        !set_reg(2, probe ? CHECK : FAST) || !set_reg(3, 0)) {
+        fail(IO);
+        return;
+    }
+    next_kick = 0;
+    if (!service_watchdog() || !sample() || !matches(probe) || !live.high || PHASE(live.status) ||
+        health() != OK || atomic_get(&request) == STOP) {
+        fail(CONFIG_ERROR);
+        return;
+    }
+    unsigned int key = irq_lock();
+    if (configured() && pin_high() && !(NRF_P1->OUT & BIT(PIN)) && !atomic_get(&expired) &&
+        atomic_get(&request) != STOP) {
+        k_timer_start(&gate_timer, K_MSEC(probe ? 1800 : 2500), K_NO_WAIT);
+        NRF_P1->PIN_CNF[PIN] = SINK_LOW;
+    }
+    irq_unlock(key);
+    if (NRF_P1->PIN_CNF[PIN] != SINK_LOW) {
+        fail(PIN_ERROR);
+        return;
+    }
+    transition(probe ? PROBING : CHARGING);
+}
+
+static void stop_session(void) {
+    disarm();
+    if (!identified() || !set_reg(1, INHIBIT) || !set_reg(0, IDLE_BUDGET)) {
+        fail(IO);
+        return;
+    }
+    transition(STOPPING);
+}
+
+/* Only a sample taken on battery can arm an automatic start. A boot with
+ * USB attached, suspend/resume and re-enumeration cannot undo a stop. Do
+ * not poll the charger continuously on battery or infer USB from Qi. */
+static void arm_on_battery(void) {
+    if (!automatic || live.mode != NO_USB || !pin_high() || atomic_get(&expired))
+        return;
+
+    uint16_t mv = millivolts();
+    uint8_t power, status;
+    if (mv < 3100 || mv >= RECHARGE_MV || !identified() || !read_reg(10, &power) ||
+        !read_reg(8, &status) || (power & BIT(7)) || (status & 0xfc) || vbus())
+        return;
+
+    live.probe_phase = 0;
+    live.kicks = 0;
+    transition(ARMED);
+}
+
+static void tick(void) {
+    enum command cmd = atomic_set(&request, NONE);
+    int64_t elapsed = k_uptime_get() - entered;
+    if (!vbus()) {
+        disarm();
+        live.valid = 0;
+        if (live.mode != NO_USB && live.mode != LOCKED && live.mode != ARMED) {
+            if (identified())
+                set_reg(1, INHIBIT);
+            transition(NO_USB);
+        }
+        arm_on_battery();
+        return;
+    }
+    if (live.mode == LOCKED) {
+        pin_off();
+        if (sample() && ((live.config & CHARGE_ENABLE) || PHASE(live.status))) {
+            set_reg(1, INHIBIT);
+        }
+        return;
+    }
+    if (atomic_get(&expired)) {
+        fail(STALLED);
+        return;
+    }
+    /* Keep the battery qualification through initial USB enumeration only.
+     * Once SETTLING starts, losing configuration consumes this attempt. */
+    if (live.mode == ARMED && !configured() && cmd != STOP)
+        return;
+    if (cmd == STOP || !configured()) {
+        if (live.mode != NO_USB && live.mode != STOPPING)
+            stop_session();
+        if (!configured()) {
+            live.valid = 0;
+            disarm();
+            if (live.mode != LOCKED)
+                transition(NO_USB);
+            return;
+        }
+        if (cmd == STOP)
+            return;
+    }
+    if (!sample()) {
+        fail(live.valid ? CONFIG_ERROR : IO);
+        return;
+    }
+    const bool running = live.mode == CHARGING || live.mode == PROBING;
+    if (live.high == running) {
+        fail(PIN_ERROR);
+        return;
+    }
+    const int phase = PHASE(live.status);
+    if (live.mode == NO_USB || live.mode == ARMED) {
+        if (!set_reg(1, INHIBIT) || !set_reg(0, IDLE_BUDGET)) {
+            fail(IO);
+            return;
+        }
+        if (live.mode == ARMED) {
+            atomic_set(&session_active, 1);
+            transition(SETTLING);
+        } else {
+            transition(automatic ? REPLUG : IDLE);
+        }
+        return;
+    }
+    if (automatic && ((live.mode == SETTLING && elapsed >= USB_SETTLE_MS) || live.mode == READY)) {
+        if (sys_get_le16(live.mv) >= RECHARGE_MV) {
+            stop_session();
+            return;
+        }
+        cmd = live.mode == SETTLING ? VERIFY : START;
+    }
+    if ((cmd == VERIFY || cmd == START) && sys_get_le16(live.mv) >= 4208) {
+        fail(CELL);
+        return;
+    }
+    if (running || live.mode == VERIFYING || cmd == VERIFY || cmd == START) {
+        enum reason error = health();
+        if (error != OK) {
+            fail(error);
+            return;
+        }
+    }
+    if (running || live.mode == VERIFYING) {
+        /* Watchdog service must not consume REG09. A reset changes the
+         * validated profile. Power, thermal and phase errors stop the gate
+         * before the fault handler retrieves the latched and current pair. */
+        if (!matches(live.mode != CHARGING) || !service_watchdog()) {
+            fail(CONFIG_ERROR);
+            return;
+        }
+        if (live.mode == VERIFYING) {
+            /* Prove that the pin alone inhibits charging with CHG_CONFIG=1.
+             * Hold past the old 40 s failure while still servicing the watchdog. */
+            if (phase && elapsed >= 1000)
+                fail(PHASE_ERROR);
+            else if (!phase && elapsed >= CHECK_HOLD_MS) {
+                if (!set_reg(1, INHIBIT))
+                    fail(IO);
+                else
+                    transition(READY);
+            }
+            return;
+        }
+        if (phase == 3 && live.mode == CHARGING) {
+            stop_session();
+            return;
+        }
+        if (elapsed >= 1000 && phase != 1 && phase != 2) {
+            fail(PHASE_ERROR);
+            return;
+        }
+        if (live.mode == PROBING) {
+            if (elapsed >= 1000) {
+                live.probe_phase = live.status;
+                disarm();
+                transition(VERIFYING);
+            }
+            return;
+        }
+        if (elapsed >= SESSION_MS) {
+            fail(TIMEOUT);
+            return;
+        }
+        /* Never reassert a gate released by the deadline or an explicit stop. */
+        unsigned int key = irq_lock();
+        if (!atomic_get(&expired) && NRF_P1->PIN_CNF[PIN] == SINK_LOW &&
+            atomic_get(&request) != STOP && configured()) {
+            k_timer_start(&gate_timer, K_MSEC(2500), K_NO_WAIT);
+        }
+        irq_unlock(key);
+        return;
+    }
+    if (phase && (live.mode != STOPPING || elapsed >= 1000)) {
+        fail(PHASE_ERROR);
+        return;
+    }
+    if (live.config != INHIBIT && !set_reg(1, INHIBIT)) {
+        fail(IO);
+        return;
+    }
+    if (live.mode == STOPPING && !phase && elapsed >= CHECK_HOLD_MS)
+        transition(DONE);
+    else if (cmd == VERIFY && (live.mode == IDLE || live.mode == SETTLING))
+        begin(true);
+    else if (cmd == START && live.mode == READY)
+        begin(false);
+}
+
+static void poll_charge(struct k_work *work);
+K_WORK_DELAYABLE_DEFINE(controller, poll_charge);
+static int64_t published_at;
+static bool updating;
+
+static void poll_charge(struct k_work *work) {
+    k_spinlock_key_t key = k_spin_lock(&lock);
+    updating = true;
+    k_spin_unlock(&lock, key);
+    tick();
+    live.high = pin_high();
+    int64_t now = k_uptime_get();
+    sys_put_le16(MIN((now - entered) / 1000, 65535), live.seconds);
+    key = k_spin_lock(&lock);
+    updating = false;
+    published = live;
+    published_at = now;
+    k_spin_unlock(&lock, key);
+
+    bool active = live.valid && vbus() && (PHASE(live.status) == 1 || PHASE(live.status) == 2);
+    if (atomic_set(&charging, active) != active) {
+        raise_hatsu_charge_changed((struct hatsu_charge_changed){.active = active});
+    }
+    int delay = live.mode == PROBING                          ? 250
+                : (live.mode == NO_USB || live.mode == ARMED) ? 1000
+                                                              : 500;
+    k_work_schedule_for_queue(zmk_workqueue_lowprio_work_q(), &controller, K_MSEC(delay));
+}
+
+static ssize_t read_control(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
+                            uint16_t len, uint16_t offset) {
+    k_spinlock_key_t key = k_spin_lock(&lock);
+    struct status snapshot = published;
+    int64_t age = k_uptime_get() - published_at;
+    k_spin_unlock(&lock, key);
+    if (age >= 2500)
+        return BT_GATT_ERR(BT_ATT_ERR_UNLIKELY);
+    return bt_gatt_attr_read(conn, attr, buf, len, offset, &snapshot, sizeof(snapshot));
+}
+
+static void request_stop(void) {
+    atomic_set(&request, STOP);
+    pin_off();
+}
+
+/* Only the manual test depends on a Bluetooth supervisor. Both builds
+ * disarm immediately on USB loss and accept encrypted stop requests. */
+static void disconnected(struct bt_conn *conn, uint8_t reason) {
+    if (!automatic && atomic_get(&session_active))
+        request_stop();
+}
+BT_CONN_CB_DEFINE(charger_connections) = {.disconnected = disconnected};
+
+static int usb_event(const zmk_event_t *event) {
+    if (atomic_get(&session_active) && !configured())
+        request_stop();
+    return ZMK_EV_EVENT_BUBBLE;
+}
+ZMK_LISTENER(hatsu_usb_gate, usb_event);
+ZMK_SUBSCRIPTION(hatsu_usb_gate, zmk_usb_conn_state_changed);
+
+static ssize_t write_control(struct bt_conn *conn, const struct bt_gatt_attr *attr, const void *buf,
+                             uint16_t len, uint16_t offset, uint8_t flags) {
+    if (offset || flags)
+        return BT_GATT_ERR(BT_ATT_ERR_WRITE_NOT_PERMITTED);
+    if (len == 4 && !memcmp(buf, "stop", 4)) {
+        request_stop();
+        return len;
+    }
+    if (automatic)
+        return BT_GATT_ERR(BT_ATT_ERR_WRITE_NOT_PERMITTED);
+    enum command cmd = NONE;
+    if (len == 6 && !memcmp(buf, "verify", 6))
+        cmd = VERIFY;
+    if (len == 6 && !memcmp(buf, "charge", 6))
+        cmd = START;
+    if (!cmd || !configured())
+        return BT_GATT_ERR(BT_ATT_ERR_WRITE_NOT_PERMITTED);
+
+    k_spinlock_key_t key = k_spin_lock(&lock);
+    bool accepted = !updating && published.mode == (cmd == VERIFY ? IDLE : READY) &&
+                    published.valid && published.high && k_uptime_get() - published_at < 1500 &&
+                    atomic_cas(&request, NONE, cmd);
+    if (accepted)
+        atomic_set(&session_active, 1);
+    k_spin_unlock(&lock, key);
+    return accepted ? len : BT_GATT_ERR(BT_ATT_ERR_WRITE_NOT_PERMITTED);
+}
+
+#define SERVICE_UUID                                                                               \
+    BT_UUID_DECLARE_128(BT_UUID_128_ENCODE(0x5f81c647, 0x9ff0, 0x4967, 0xb36e, 0x14f024d0479f))
+#define CONTROL_UUID                                                                               \
+    BT_UUID_DECLARE_128(BT_UUID_128_ENCODE(0x122b16e4, 0x2904, 0x40d1, 0x973e, 0xab0d508967fd))
+BT_GATT_SERVICE_DEFINE(zzz_hatsu_charge, BT_GATT_PRIMARY_SERVICE(SERVICE_UUID),
+                       BT_GATT_CHARACTERISTIC(CONTROL_UUID, BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
+                                              BT_GATT_PERM_READ_ENCRYPT |
+                                                  BT_GATT_PERM_WRITE_ENCRYPT,
+                                              read_control, write_control, NULL));
+
+static int controller_init(void) {
+    k_work_schedule_for_queue(zmk_workqueue_lowprio_work_q(), &controller, K_NO_WAIT);
+    return 0;
+}
+SYS_INIT(controller_init, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);

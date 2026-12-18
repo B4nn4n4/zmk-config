@@ -15,6 +15,9 @@
 
 #include <drivers/behavior.h>
 #include <zmk/workqueue.h>
+#ifdef CONFIG_HATSU_USB_CHARGER
+#include <zmk/hatsu_charger.h>
+#endif
 #include <zmk/activity.h>
 #include <zmk/battery.h>
 #include <zmk/keymap.h>
@@ -212,7 +215,11 @@ static enum indicator_state evaluate_state(void) {
 #if IS_ENABLED(CONFIG_USB_DEVICE_STACK) && IS_ENABLED(CONFIG_ZMK_BATTERY_INDICATOR_CHARGING)
     // Charging outranks low-batt red so the bar shows charge progress while plugged
     // in; unplug and a <20% cell goes back to solid red.
+#ifdef CONFIG_HATSU_USB_CHARGER
+    if (hatsu_charge_active()) {
+#else
     if (zmk_usb_is_powered()) {
+#endif
         return IND_STATE_CHARGING;
     }
 #endif
@@ -366,6 +373,9 @@ ZMK_SUBSCRIPTION(battery_indicator, zmk_split_battery_state_changed);
 #endif
 #endif
 ZMK_SUBSCRIPTION(battery_indicator, zmk_battery_state_changed);
+#ifdef CONFIG_HATSU_USB_CHARGER
+ZMK_SUBSCRIPTION(battery_indicator, hatsu_charge_changed);
+#endif
 ZMK_SUBSCRIPTION(battery_indicator, zmk_activity_state_changed);
 #if IS_ENABLED(CONFIG_USB_DEVICE_STACK)
 ZMK_SUBSCRIPTION(battery_indicator, zmk_usb_conn_state_changed);

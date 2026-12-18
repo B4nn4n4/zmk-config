@@ -124,8 +124,8 @@ Escape also runs on FUSION. Both middle-click chords run on the bases, MOUSE and
 All three boards report USB charge state to the BLE host. Plain BAS (`0x2A19`) carries
 a battery *level* only, so this uses the BAS 1.1 **Battery Level Status**
 characteristic (`0x2BED`), which has a charge-state field. Zephyr implements the
-characteristic but ZMK never populates it, so `src/charge_state.c` drives it from
-`zmk_usb_is_powered()` — enabled per central half with:
+characteristic. The standard Hatsu left build uses the SGM41511 charging phase.
+Other centrals infer charging from USB power. Enable reporting per central with
 
 ```
 CONFIG_ZMK_CHARGE_STATE_REPORTING=y
@@ -150,6 +150,161 @@ Empty `text` when on battery, so the module hides itself; `ZMK_SHOW_IDLE=1` keep
 visible. Classes: `charging` / `discharging` / `absent`.
 If several devices match, the first charging device wins. Otherwise the module
 shows the first readable device's battery state.
+
+### Hatsu Bluetooth voltage and charger diagnostics
+
+The normal left Studio image and the left debug images enable
+`CONFIG_HATSU_BLE_VOLTAGE_DEBUG`. Only the debug images replace Studio
+with USB logging. The basic `hatsu-left-debug.uf2` image reads the charger
+without managing it.
+Flash the left half, connect it over Bluetooth,
+and run `host/hatsu-voltage.sh` on Linux with BlueZ, busctl and jq. Use
+`watch -n 10 host/hatsu-voltage.sh` for repeated readings with USB disconnected.
+The right half needs no update. USB debug logging replaces Studio and can
+include key activity. Restore the normal left firmware after testing.
+
+The left CW2015 is sampled every 10 seconds while awake, including idle.
+An encrypted read of characteristic `319219d2-ce0e-4ef0-9b1e-c2f31e8986be`
+in service `def6a0d9-d801-467c-babd-064fe8c8995b` returns an unsigned 16-bit
+little-endian millivolt value. Reads fail before the first sample, after a
+sensor error or when the sample is at least 20 seconds old. Voltage alone
+cannot measure charge current or detect Qi. Standard BAS reporting is unchanged.
+
+Run `host/hatsu-voltage.sh --charger` to read the left SGM41511 on the same
+schedule. The phase reports what the charger is doing. The current and voltage
+settings are programmed limits, not measurements. The input class reflects
+the PSEL pin and cannot distinguish a USB cable from a Qi receiver. A charge
+enable setting of 1 still requires the hardware enable pin and other charging
+conditions. The active limiting flags describe only the sampled instant.
+
+Encrypted characteristic `ec27a97a-0b27-4dee-897b-9162841f97b9` returns 12
+bytes in order: result, REG0B, REG08, REG0A, then REG00 through REG07.
+Only result 1 has a complete sample. Result 2 means the ID read failed,
+3 means an unexpected part, and 4 means a later read failed. Charger errors
+leave voltage reporting available. The firmware checks the part at I2C
+address `0x6B` first. Routine diagnostics never write charger settings. Periodic sampling
+skips the latched fault register REG09.
+
+On the basic left debug image only, run `host/hatsu-voltage.sh --faults`
+to **consume and save the fault history**.
+The first encrypted read of `4399354c-c656-4491-aa48-6ab6b8f9de77` requests
+two consecutive single-byte REG09 reads on the workqueue. The first captures
+history since the last read or charger reset. The second captures active faults.
+The NTC bits reflect the temperature input at each read. Both bytes are cached
+in RAM until reboot. Repeating the command shows that same snapshot. Save it
+before rebooting. See the [SGM41511 register map](https://www.sg-micro.com/product/SGM41511).
+
+The three response bytes are state, history, and active faults. State 1 means
+pending, 2 complete, 3 identification failed, 4 history read failed, and
+5 only history is valid. Failed I2C transfers are never retried automatically.
+A set `WATCHDOG_FAULT` bit is expected in standalone mode. Check the separate
+charge fault field for a charging safety timer expiry.
+
+### Supervised left USB charging
+
+The standard left Studio image and the two left charge debug images
+support the original 3.8 V, 5000 mAh pack
+rated for 4.35 V. All three require an enumerated USB data connection. Use an
+encrypted Bluetooth connection for the commands below.
+Keep Qi disconnected. Never connect or remove the pack with external power
+present. Keep the keyboard under observation throughout the test. Unplug
+USB immediately if charging resumes unexpectedly or the pack gets hot.
+
+The [SGM41511](https://www.sg-micro.com/product/SGM41511) needs both
+CHG_CONFIG and a low nCE. This build pulls P1.09 up at startup and only
+sinks it under an interrupt timer. Wiring is inferred from stock R1.00.26
+and the earlier pulse. A reset or bootloader can release the pin before
+the application starts. This is not a hardware interlock. Voltage alone
+cannot prove that a pack is installed.
+
+#### Automatic USB start
+
+The standard left Studio image and `hatsu-left-auto-charge-debug.uf2`
+enable `CONFIG_HATSU_USB_AUTO_CHARGE`.
+Wake the left half on battery alone and allow a few seconds for the
+`armed` state. The controller checks for no charger input and a voltage
+from 3.100 V to below 4.108 V. A boot with USB attached shows `replug`.
+Disconnect USB, let the board run on battery, then reconnect.
+
+After USB enumeration the controller waits two seconds, performs the
+one-second 60 mA probe and the 55-second stop check, then starts charging
+at the limits below. No Bluetooth connection or start command is needed.
+`host/hatsu-voltage.sh --control` reports progress. Only `--stop` is
+accepted as a write. A stop, USB suspend/reset or normal completion leaves
+charging off until a fresh battery-to-USB transition. A fault locks out
+further starts even after replugging. Disconnect power and investigate.
+The six-hour session limit can stop charging before this pack is full.
+
+#### Manual start
+
+Use `hatsu-left-charge-debug.uf2` for the manual sequence.
+
+1. Read `host/hatsu-voltage.sh --control`. Expect idle, P1.09 high,
+   valid telemetry, REG01 0A, a plausible cell reading and REG08 phase off.
+2. With the battery installed, `--verify-stop` requests a one-second
+   60 mA test with 100 mA input. The controller must see active charging
+   followed by 55 seconds off with the pin high and CHG_CONFIG still set.
+   It then clears CHG_CONFIG. Wait for `ready`.
+3. Only `--charge` from ready requests sustained charging. It uses a 400 mA
+   input limit within a 500 mA USB request, 300 mA fast charge, 60 mA
+   precharge and termination, and the default 4.208 V target. These are
+   settings. Neither the gauge nor this control reports measured current.
+   The 40-second watchdog is serviced every eight seconds. Thermal protection,
+   termination and the six-hour safety timer stay enabled.
+4. `--stop` releases the pin immediately and queues software inhibit.
+   Observe `--control` until done after 55 seconds off. Bluetooth disconnect,
+   loss of configured USB, termination or failed checks also end the session.
+   A stall releases the pin after at most 2.5 seconds if interrupts still run.
+   No automatic restart. Investigate any locked state with power removed.
+
+The encrypted control UUID is `122b16e4-2904-40d1-973e-ab0d508967fd`.
+Reading it never starts a test. The controller reserves REG09 for start
+checks and fault diagnosis. Periodic samples and watchdog service skip
+REG09, and the separate `--faults` command is unavailable.
+The control snapshot reports the captured pair. The left LED, USB charging
+bit and BLE charge state use the charger phase in both modes. The right
+half and reset images do not include the charger controller.
+
+### Left P1.09 experiment (retired)
+
+**Do not reuse the P1.09 image from cddec89.** It is excluded from subsequent
+debug builds. On the tested left half, REG08 stayed at 0x45 (disabled) after
+reducing the limits, then changed to 0x55 (fast charge) during a 1,923 ms
+low pulse. It still read 0x55 at the 350 ms release check. The fallback set
+fast charge to zero and the phase went back to disabled. Charging subsequently
+resumed with REG02 back at 0xA2 and REG00 still at 0x00, consistent with the
+[SGM41511 watchdog](https://www.sg-micro.com/product/SGM41511) restoring charge
+current while retaining the input limit. USB removal stopped charging.
+
+The timer bounds the GPIO pulse only. Releasing to high impedance cannot be
+relied on to stop charging, and the zero-current fallback did not persist.
+The 100 mA input limit applied during this experiment may change on reconnect.
+Verify a reliable stop mechanism and appropriate limits for the cell and
+power source before any further live test.
+
+Only `hatsu-left-p109-debug.uf2` includes `CONFIG_HATSU_P109_TEST`. It boots
+with P1.09 untouched. The stock R1.00.26 charger initialization drives this
+pin low. Its connection to the charger's active-low enable input is inferred.
+The test targets the observed left board configuration with USB data connected,
+Qi disconnected and an operator present. It is not a continuous charging mode.
+
+An explicit encrypted write to `82a1058f-3ac8-4dcb-b50b-0a84fdfbd159` within
+five minutes of boot requests one test. It consumes the same fault snapshot
+as `--faults`, so a prior fault capture prevents the test. The firmware checks
+the chip, power, cell voltage (3200–3500 mV), faults, pin and charger settings.
+It lowers the input limit to 100 mA and fast and precharge settings to 60 mA,
+checks readback and verifies charging is still off before pulling P1.09 low.
+An independent kernel timer releases the line after at most two seconds under
+normal interrupt operation. The worker releases it earlier on completion or error.
+Only after verifying release and the disabled phase can it restore the original
+settings. If stopping cannot be confirmed it attempts to set fast-charge current
+to zero when the reduced setting is still present. No protection is disabled.
+
+`host/hatsu-voltage.sh --p109` reads the cached result without activating the
+pin. REG08 bits 4–3 show the phase. The active field records a precharge or
+fast charge observation, or zero if none was seen. Check the sample count,
+release phase and restore flag. A phase change alone cannot establish actual
+battery current. Disconnect USB if stopping or restoration fails.
 
 ### USB battery reporting
 
@@ -318,12 +473,12 @@ Zephyr firmware build or USB enumeration on hardware.
 - **Right-half VBUS sensing is not hardware-verified.** Reading the nRF POWER
   register bypasses ZMK's central-only USB dependency, but it cannot establish that
   a particular board physically routes its charging connector to that detector.
-- **"Charging" means VBUS present.** No board here has a charger-status interface, so
-  a full battery left plugged in still reads as charging. Same signal the on-keyboard
-  indicator uses.
-- **Qi charging is not firmware-detectable.** The BLE wireless-power-source field
-  reports `UNKNOWN`, not "not connected". The USB Charging bit only reflects VBUS;
-  it cannot encode a separate Qi/unknown state.
+- **Charging is inferred from VBUS except on a managed Hatsu left half.**
+  That half reports the actual wired charger phase. The right half still
+  reports its own VBUS state.
+- **Qi is unverified.** BLE reports the wireless source as `UNKNOWN`.
+  The left controller holds P1.09 high without a configured USB connection,
+  which may prevent wireless charging. Do not rely on Qi with this firmware.
 - **USB reports require a central data connection**, not a charge-only cable. The
   right half additionally requires a live internal split link. The separate BLE
   central signal remains available without a USB host connection.

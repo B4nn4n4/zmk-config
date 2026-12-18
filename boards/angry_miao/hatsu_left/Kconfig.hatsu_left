@@ -4,3 +4,27 @@ config BOARD_HATSU_LEFT
     imply RETAINED_MEM if BOARD_HATSU_LEFT_NRF52840_ZMK
     imply RETENTION if BOARD_HATSU_LEFT_NRF52840_ZMK
     imply RETENTION_BOOT_MODE if BOARD_HATSU_LEFT_NRF52840_ZMK
+
+config HATSU_P109_TEST
+    bool
+    depends on BOARD_HATSU_LEFT_NRF52840_ZMK && HATSU_BLE_VOLTAGE_DEBUG && ZMK_USB
+    help
+      Retired hardware experiment. Keep hidden and off. Releasing P1.09 did
+      not stop charging and the watchdog reverted the zero-current fallback.
+
+config HATSU_USB_CHARGER
+    bool "Supervised Hatsu left USB charging"
+    depends on BOARD_HATSU_LEFT_NRF52840_ZMK && HATSU_BLE_VOLTAGE_DEBUG && ZMK_USB
+    depends on !HATSU_P109_TEST
+    help
+      Use the SGM41511 and P1.09 on the left half with an enumerated USB host.
+      Requires a verified stop check. By default an encrypted request
+      is needed to start each step.
+
+config HATSU_USB_AUTO_CHARGE
+    bool "Start left USB charging after a battery-to-USB transition"
+    depends on HATSU_USB_CHARGER
+    help
+      Run the stop check and charge once per physical connection to a
+      configured USB host. Requires a valid battery-only sample first.
+      Bluetooth is optional and can always request a stop.
