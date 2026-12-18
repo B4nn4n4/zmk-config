@@ -75,6 +75,7 @@ static struct bt_conn bad_info = {
     .info_result = -EIO,
 };
 static bool notification_pending, running_notification, last_available;
+static int ready_events;
 static int submissions, raises, random_calls, handshake_calls, handshake_result;
 static uint32_t random_value = 0x89ABCDEFU;
 static struct zmk_behavior_binding last_handshake;
@@ -112,6 +113,10 @@ int raise_zmk_split_battery_state_changed(struct zmk_split_battery_state_changed
     assert(running_notification && callback_depth == 0 && lock_depth == 0);
     struct zmk_split_battery_state state;
     assert(event.available == zmk_split_battery_get_peer(&state));
+    if (event.first_sample) {
+        assert(event.available);
+        ready_events++;
+    }
     raises++;
     last_available = event.available;
     return 0;
@@ -376,6 +381,22 @@ static void case_reconnect(void) {
     available(100, false);
     flush_notification(true);
 }
+static void case_ready(void) {
+    start_connected();
+    assert(ready_events == 0);
+    input(sample(73, false));
+    flush_notification(true);
+    assert(ready_events == 1);
+    input(sample(72, false));
+    flush_notification(true);
+    assert(ready_events == 1);
+    disconnected(&split);
+    connected(&split, 0);
+    input(sample(72, false));
+    input(sample(73, true));
+    flush_notification(true);
+    assert(ready_events == 2);
+}
 static void case_handshake(void) {
     start_connected();
     uint32_t nonce = peer_session;
@@ -553,6 +574,19 @@ static void case_init(void) {
     tick(2000); /* A real challenge reschedules immediately, without a settling delay. */
     assert(attempts == 1 && accepted == 1 && battery_reads == 1 && vbus_reads == 1);
     expect_packet(0, 73, false);
+}
+static void case_disconnect(void) {
+    start_session();
+    tick(0);
+    assert(registered_status(&(zmk_event_t){.connected = false}) == ZMK_EV_EVENT_BUBBLE);
+    tick(10000);
+    assert(registered_status(&(zmk_event_t){.connected = true}) == ZMK_EV_EVENT_BUBBLE);
+    tick(20000);
+    assert(attempts == 1 && battery_reads == 1 && vbus_reads == 1);
+    zmk_split_battery_set_session(++expected_nonce);
+    tick(20000);
+    assert(attempts == 2);
+    expect_packet(1, 73, false);
 }
 static void case_changes(void) {
     start_session();
@@ -818,6 +852,8 @@ int main(int argc, char **argv) {
         case_role_filter();
     } else if (!strcmp(name, "reconnect")) {
         case_reconnect();
+    } else if (!strcmp(name, "ready")) {
+        case_ready();
     } else if (!strcmp(name, "handshake")) {
         case_handshake();
     } else if (!strcmp(name, "nonce-generation")) {
@@ -830,6 +866,8 @@ int main(int argc, char **argv) {
 #else
     else if (!strcmp(name, "changes")) {
         case_changes();
+    } else if (!strcmp(name, "disconnect")) {
+        case_disconnect();
     } else if (!strcmp(name, "heartbeat")) {
         case_heartbeat();
     } else if (!strcmp(name, "retry-first")) {

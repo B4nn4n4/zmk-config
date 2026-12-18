@@ -103,9 +103,10 @@ no local toolchain here.
   the telemetry runtime option is off. `settings_reset` disables BLE but can keep
   the keymap's input-split proxy, which still references the virtual source device.
   Keep the inert DEVICE_DT_DEFINE outside the runtime gate and use the generic
-  kernel init priority, not an INPUT-only symbol. Runtime telemetry selects
-  `ZMK_POINTING` because upstream nests input-split under pointing; HID_0 may gain pointing
-  capabilities on previously non-pointing builds. Peripheral polls raw nRF VBUS
+  kernel init priority, not an INPUT-only symbol. Telemetry selects Zephyr INPUT.
+  Hatsu and Zen use only ZMK's input-split transport without a mouse HID report.
+  Kconfig supplies the split defaults and CMake adds upstream input_split.c directly.
+  Tractyl uses upstream pointing support and the activity filter. Peripheral polls raw nRF VBUS
   each second and sends changes/10-second heartbeats; central validates packets
   and expires the cache after 35 seconds. Hidden behavior `sbat` sends a fresh
   session challenge to the peripheral. Each private input packet echoes its full

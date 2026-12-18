@@ -261,11 +261,6 @@ class UsbBatteryTests(unittest.TestCase):
             [((0x06, 0x20),), ((0x85, 0x44),), (), ((0x0C, 0xE2),), ()],
         )
         self.assertEqual((inputs[0]["minimum"], inputs[0]["maximum"]), (1, 101))
-        # Match generic Linux scaling; raw zero is never needed, even at true 0%.
-        for percent in range(101):
-            wire_value = percent + 1
-            self.assertNotEqual(wire_value, 0)
-            self.assertEqual((wire_value - 1) * 100 // (101 - 1), percent)
         self.assertEqual((inputs[1]["minimum"], inputs[1]["maximum"]), (0, 1))
         self.assertEqual((inputs[3]["minimum"], inputs[3]["maximum"]), (0, 1))
         self.assertEqual(len(features), 1)
@@ -280,6 +275,19 @@ class UsbBatteryTests(unittest.TestCase):
         self.assertEqual(len(capacities), 1)
         self.assertEqual((capacities[0]["type"], capacities[0]["id"]), ("input", 1))
         # C GET_REPORT and send cases separately assert Mute and padding stay zero.
+
+    def test_encoded_capacity_round_trips_on_both_interfaces(self):
+        reports = self.run_case("capacities").splitlines()
+        self.assertEqual(len(reports), 101)
+        for index, desc in enumerate(self.run_case("descriptor").splitlines()):
+            _, _, fields, _ = parse_descriptor(bytes.fromhex(desc))
+            minimum, maximum = fields[0]["minimum"], fields[0]["maximum"]
+            # Match generic Linux scaling; raw zero is never needed, even at true 0%.
+            for level, row in enumerate(reports):
+                raw = int(row.split()[index])
+                self.assertNotEqual(raw, 0)
+                self.assertEqual((raw - minimum) * 100 // (maximum - minimum),
+                                 level if index == 0 else 100 - level)
 
     def test_emitted_descriptors_match_and_preserve_input_and_feature_layouts(self):
         # Read both descriptors registered by actual C code, not copied fixtures.
