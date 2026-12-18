@@ -6,7 +6,8 @@ case "$#:${1-}" in
     0:) uuid=319219d2-ce0e-4ef0-9b1e-c2f31e8986be ;;
     1:--charger) uuid=ec27a97a-0b27-4dee-897b-9162841f97b9 ;;
     1:--faults) uuid=4399354c-c656-4491-aa48-6ab6b8f9de77 ;;
-    *) echo "Usage: $0 [--charger|--faults]" >&2; exit 2 ;;
+    1:--p109) uuid=82a1058f-3ac8-4dcb-b50b-0a84fdfbd159 ;;
+    *) echo "Usage: $0 [--charger|--faults|--p109]" >&2; exit 2 ;;
 esac
 path=$(busctl --system --json=short call org.bluez / \
     org.freedesktop.DBus.ObjectManager GetManagedObjects |
@@ -42,6 +43,23 @@ if (( $# == 0 )); then
     read -r lo hi <<< "$bytes"
     printf '%d mV\n' "$((lo + 256 * hi))"
     exit 0
+fi
+
+if [[ $1 == --p109 ]]; then
+    # Read-only. Never start a hardware test from a status command.
+    bytes=$(read_bytes 20)
+    read -r state before limited active last after power samples r0 r2 r3 restored \
+        b0 b1 l0 l1 a0 a1 t0 t1 <<< "$bytes"
+    states=(idle pending complete precheck-failed limits-failed aborted stop-unconfirmed restore-failed)
+    printf 'P1.09 %s\n' "${states[state]:-unknown}"
+    if (( state < 2 )); then exit 0; fi
+    printf 'REG08 before=%02X limited=%02X active=%02X last=%02X after=%02X REG0A last=%02X\n' \
+        "$before" "$limited" "$active" "$last" "$after" "$power"
+    printf 'REG00/02/03 limited=%02X/%02X/%02X restored=%d samples=%d elapsed=%d ms\n' \
+        "$r0" "$r2" "$r3" "$restored" "$samples" "$((t0 + 256*t1))"
+    printf 'Cell mV before=%d low=%d after=%d (zero means unavailable)\n' \
+        "$((b0 + 256*b1))" "$((l0 + 256*l1))" "$((a0 + 256*a1))"
+    exit "$((state != 2 || restored != 1))"
 fi
 
 if [[ $1 == --faults ]]; then
