@@ -124,8 +124,8 @@ Escape also runs on FUSION. Both middle-click chords run on the bases, MOUSE and
 All three boards report USB charge state to the BLE host. Plain BAS (`0x2A19`) carries
 a battery *level* only, so this uses the BAS 1.1 **Battery Level Status**
 characteristic (`0x2BED`), which has a charge-state field. Zephyr implements the
-characteristic but ZMK never populates it, so `src/charge_state.c` drives it from
-`zmk_usb_is_powered()` — enabled per central half with:
+characteristic. The standard Hatsu left build uses the SGM41511 charging phase.
+Other centrals infer charging from USB power. Enable reporting per central with
 
 ```
 CONFIG_ZMK_CHARGE_STATE_REPORTING=y
@@ -153,8 +153,10 @@ shows the first readable device's battery state.
 
 ### Hatsu Bluetooth voltage and charger diagnostics
 
-The manual **Build Hatsu Debug** workflow enables `CONFIG_HATSU_BLE_VOLTAGE_DEBUG`
-in `hatsu-left-debug.uf2` for routine readings.
+The normal left Studio image and the left debug images enable
+`CONFIG_HATSU_BLE_VOLTAGE_DEBUG`. Only the debug images replace Studio
+with USB logging. The basic `hatsu-left-debug.uf2` image reads the charger
+without managing it.
 Flash the left half, connect it over Bluetooth,
 and run `host/hatsu-voltage.sh` on Linux with BlueZ, busctl and jq. Use
 `watch -n 10 host/hatsu-voltage.sh` for repeated readings with USB disconnected.
@@ -183,7 +185,8 @@ leave voltage reporting available. The firmware checks the part at I2C
 address `0x6B` first. Routine diagnostics never write charger settings. Periodic sampling
 skips the latched fault register REG09.
 
-Run `host/hatsu-voltage.sh --faults` to **consume and save the fault history**.
+On the basic left debug image only, run `host/hatsu-voltage.sh --faults`
+to **consume and save the fault history**.
 The first encrypted read of `4399354c-c656-4491-aa48-6ab6b8f9de77` requests
 two consecutive single-byte REG09 reads on the workqueue. The first captures
 history since the last read or charger reset. The second captures active faults.
@@ -199,8 +202,9 @@ charge fault field for a charging safety timer expiry.
 
 ### Supervised left USB charging
 
-Two left-only debug images support the original 3.8 V, 5000 mAh pack
-rated for 4.35 V. Both require an enumerated USB data connection. Use an
+The standard left Studio image and the two left charge debug images
+support the original 3.8 V, 5000 mAh pack
+rated for 4.35 V. All three require an enumerated USB data connection. Use an
 encrypted Bluetooth connection for the commands below.
 Keep Qi disconnected. Never connect or remove the pack with external power
 present. Keep the keyboard under observation throughout the test. Unplug
@@ -215,7 +219,8 @@ cannot prove that a pack is installed.
 
 #### Automatic USB start
 
-Only `hatsu-left-auto-charge-debug.uf2` enables `CONFIG_HATSU_USB_AUTO_CHARGE`.
+The standard left Studio image and `hatsu-left-auto-charge-debug.uf2`
+enable `CONFIG_HATSU_USB_AUTO_CHARGE`.
 Wake the left half on battery alone and allow a few seconds for the
 `armed` state. The controller checks for no charger input and a voltage
 from 3.100 V to below 4.108 V. A boot with USB attached shows `replug`.
@@ -257,8 +262,8 @@ Reading it never starts a test. The controller reserves REG09 for start
 checks and fault diagnosis. Periodic samples and watchdog service skip
 REG09, and the separate `--faults` command is unavailable.
 The control snapshot reports the captured pair. The left LED, USB charging
-bit and BLE charge state use the charger phase on this build. The right
-half and ordinary builds retain their previous behavior.
+bit and BLE charge state use the charger phase in both modes. The right
+half and reset images do not include the charger controller.
 
 ### Left P1.09 experiment (retired)
 
@@ -468,12 +473,12 @@ Zephyr firmware build or USB enumeration on hardware.
 - **Right-half VBUS sensing is not hardware-verified.** Reading the nRF POWER
   register bypasses ZMK's central-only USB dependency, but it cannot establish that
   a particular board physically routes its charging connector to that detector.
-- **Standard "Charging" reports mean VBUS present.** A full battery left plugged
-  in still reads as charging. Only the dedicated Hatsu debug characteristic
-  above reads the charger itself.
-- **Qi charging is not firmware-detectable.** The BLE wireless-power-source field
-  reports `UNKNOWN`, not "not connected". The USB Charging bit only reflects VBUS;
-  it cannot encode a separate Qi/unknown state.
+- **Charging is inferred from VBUS except on a managed Hatsu left half.**
+  That half reports the actual wired charger phase. The right half still
+  reports its own VBUS state.
+- **Qi is unverified.** BLE reports the wireless source as `UNKNOWN`.
+  The left controller holds P1.09 high without a configured USB connection,
+  which may prevent wireless charging. Do not rely on Qi with this firmware.
 - **USB reports require a central data connection**, not a charge-only cable. The
   right half additionally requires a live internal split link. The separate BLE
   central signal remains available without a USB host connection.
