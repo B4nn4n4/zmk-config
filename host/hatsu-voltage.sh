@@ -5,7 +5,8 @@ set -euo pipefail
 case "$#:${1-}" in
     0:) uuid=319219d2-ce0e-4ef0-9b1e-c2f31e8986be ;;
     1:--charger) uuid=ec27a97a-0b27-4dee-897b-9162841f97b9 ;;
-    *) echo "Usage: $0 [--charger]" >&2; exit 2 ;;
+    1:--faults) uuid=4399354c-c656-4491-aa48-6ab6b8f9de77 ;;
+    *) echo "Usage: $0 [--charger|--faults]" >&2; exit 2 ;;
 esac
 path=$(busctl --system --json=short call org.bluez / \
     org.freedesktop.DBus.ObjectManager GetManagedObjects |
@@ -19,18 +20,52 @@ path=$(busctl --system --json=short call org.bluez / \
           elif length == 0 then error("No connected Hatsu with the requested Bluetooth diagnostics")
           else error("Multiple connected Hatsu diagnostic services") end')
 
-response=$(busctl --system --json=short call org.bluez "$path" \
-    org.bluez.GattCharacteristic1 ReadValue 'a{sv}' 0)
+read_bytes() {
+    busctl --system --json=short call org.bluez "$path" \
+        org.bluez.GattCharacteristic1 ReadValue 'a{sv}' 0 |
+        jq -er --argjson count "$1" '.data[0] | if type == "array" and length == $count and
+            all(.[]; type == "number" and . >= 0 and . <= 255 and . == floor)
+            then join(" ") else error("Invalid Hatsu diagnostic response") end'
+}
+
+print_faults() {
+    local value=$2
+    local charge=("none" "input fault" "thermal shutdown" "safety timer expired")
+    local ntc=("normal" "reserved" "warm" "cool" "reserved" "cold" "hot" "reserved")
+    printf '%s REG09=0x%02X | watchdog expired=%d boost fault=%d charge fault=%s battery overvoltage=%d NTC at read=%s\n' \
+        "$1" "$value" "$((value >> 7))" "$((value >> 6 & 1))" "${charge[(value >> 4) & 3]}" \
+        "$((value >> 3 & 1))" "${ntc[value & 7]}"
+}
+
 if (( $# == 0 )); then
-    jq -er '.data[0] | if length == 2 then
-              "\(.[0] + 256 * .[1]) mV"
-            else error("Invalid Hatsu voltage response") end' <<< "$response"
-    exit
+    bytes=$(read_bytes 2)
+    read -r lo hi <<< "$bytes"
+    printf '%d mV\n' "$((lo + 256 * hi))"
+    exit 0
 fi
 
-bytes=$(jq -er '.data[0] | if type == "array" and length == 12 and
-    all(.[]; type == "number" and . >= 0 and . <= 255 and . == floor)
-    then join(" ") else error("Invalid Hatsu charger response") end' <<< "$response")
+if [[ $1 == --faults ]]; then
+    # Only the first request schedules I2C. Subsequent requests read the cached pair.
+    for _ in {1..10}; do
+        bytes=$(read_bytes 3)
+        read -r result history current <<< "$bytes"
+        case "$result" in
+            1) sleep 0.25 ;;
+            2) print_faults "History" "$history"
+               print_faults "At capture (once per boot)" "$current"
+               exit 0 ;;
+            3) echo "Charger ID check failed, REG09 untouched" >&2; exit 1 ;;
+            4) echo "REG09 history read failed, latch state unknown" >&2; exit 1 ;;
+            5) print_faults "History" "$history"
+               echo "REG09 current read failed" >&2; exit 1 ;;
+            *) echo "Unknown fault capture status" >&2; exit 1 ;;
+        esac
+    done
+    echo "Fault capture still pending" >&2
+    exit 1
+fi
+
+bytes=$(read_bytes 12)
 read -r result id status power r0 r1 r2 r3 r4 r5 r6 r7 <<< "$bytes"
 case "$result" in
     1) ;;

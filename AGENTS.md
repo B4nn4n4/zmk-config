@@ -40,7 +40,8 @@ no local toolchain here.
   PWM register. Callers pass child **ordinal** (`DT_NODE_CHILD_IDX`)
 - `drivers/sensor/cw2015/` — read-only fuel gauge. The left debug build also
   checks the separate SGM41511 at 0x6B on this bus in `src/hatsu_ble_voltage.c`.
-  Keep diagnostics read-only and skip REG09 to preserve latched faults.
+  Keep diagnostics read-only. Periodic reads must skip REG09. Only the explicit
+  encrypted fault request may consume history, with one cached pair per boot.
 - `src/` — backlight-map (custom `zmk_backlight_*` impl), battery_indicator, behaviors.
   Battery indicator doubles as the layer RGB display: per-layer colors live in a
   top-level `layer_colors` node in the keymap (`compatible = "zmk,layer-colors"`, one

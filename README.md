@@ -168,8 +168,20 @@ bytes in order: result, REG0B, REG08, REG0A, then REG00 through REG07.
 Only result 1 has a complete sample. Result 2 means the ID read failed,
 3 means an unexpected part, and 4 means a later read failed. Charger errors
 leave voltage reporting available. The firmware checks the part at I2C
-address `0x6B` first, never writes charger settings and skips the latched
-fault register REG09. See the [SGM41511 register map](https://www.sg-micro.com/product/SGM41511).
+address `0x6B` first and never writes charger settings. Periodic sampling
+skips the latched fault register REG09.
+
+Run `host/hatsu-voltage.sh --faults` to **consume and save the fault history**.
+The first encrypted read of `4399354c-c656-4491-aa48-6ab6b8f9de77` requests
+two consecutive single-byte REG09 reads on the workqueue. The first captures
+history since the last read or charger reset. The second captures active faults.
+The NTC bits reflect the temperature input at each read. Both bytes are cached
+in RAM until reboot. Repeating the command shows that same snapshot. Save it
+before rebooting. See the [SGM41511 register map](https://www.sg-micro.com/product/SGM41511).
+
+The three response bytes are state, history, and active faults. State 1 means
+pending, 2 complete, 3 identification failed, 4 history read failed, and
+5 only history is valid. Failed I2C transfers are never retried automatically.
 
 ### USB battery reporting
 
