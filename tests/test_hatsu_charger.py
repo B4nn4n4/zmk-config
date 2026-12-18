@@ -21,6 +21,7 @@ class HatsuChargerTest(unittest.TestCase):
             ("voltage", "319219d2-ce0e-4ef0-9b1e-c2f31e8986be"),
             ("charger", "ec27a97a-0b27-4dee-897b-9162841f97b9"),
             ("faults", "4399354c-c656-4491-aa48-6ab6b8f9de77"),
+            ("pulse", "82a1058f-3ac8-4dcb-b50b-0a84fdfbd159"),
         ]:
             objects[f"{device}/service1/{name}"] = {
                 "org.bluez.GattCharacteristic1": {"UUID": {"data": uuid}}
@@ -32,6 +33,7 @@ case "$*" in
     *GetManagedObjects*) echo "$OBJECTS" ;;
     *service1/voltage*ReadValue*) echo '{"data":[[205,12]]}' ;;
     *service1/charger*ReadValue*) echo "$CHARGER" ;;
+    *service1/pulse*ReadValue*) echo "$CHARGER" ;;
     *service1/faults*ReadValue*)
         if mkdir "$0.pending" 2>/dev/null; then
             echo '{"data":[[1,0,0]]}'
@@ -48,6 +50,15 @@ esac
 
     def test_voltage_unchanged(self):
         self.assertEqual(self.read([]).stdout, "3277 mV\n")
+
+    def test_pulse_status(self):
+        data = [2, 69, 69, 85, 85, 69, 128, 20, 0, 129, 2, 1, 189, 12, 190, 12, 189, 12, 8, 7]
+        result = self.read(data, "--p109")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("active=55 last=55 after=45", result.stdout)
+        self.assertIn("restored=1 samples=20 elapsed=1800 ms", result.stdout)
+        self.assertIn("before=3261 low=3262 after=3261", result.stdout)
+        self.assertNotEqual(self.read([6, *data[1:]], "--p109").returncode, 0)
 
     def test_fault_history_and_current(self):
         result = self.read([2, 0xFE, 0x05], "--faults")

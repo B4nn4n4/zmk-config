@@ -143,7 +143,8 @@ visible. Classes: `charging` / `discharging` / `absent`.
 ### Hatsu Bluetooth voltage and charger diagnostics
 
 The manual **Build Hatsu Debug** workflow enables `CONFIG_HATSU_BLE_VOLTAGE_DEBUG`
-only in `hatsu-left-debug.uf2`. Flash the left half, connect it over Bluetooth,
+in both left diagnostic images. Use `hatsu-left-debug.uf2` for routine readings.
+Flash the left half, connect it over Bluetooth,
 and run `host/hatsu-voltage.sh` on Linux with BlueZ, busctl and jq. Use
 `watch -n 10 host/hatsu-voltage.sh` for repeated readings with USB disconnected.
 The right half needs no update. USB debug logging replaces Studio and can
@@ -168,7 +169,7 @@ bytes in order: result, REG0B, REG08, REG0A, then REG00 through REG07.
 Only result 1 has a complete sample. Result 2 means the ID read failed,
 3 means an unexpected part, and 4 means a later read failed. Charger errors
 leave voltage reporting available. The firmware checks the part at I2C
-address `0x6B` first and never writes charger settings. Periodic sampling
+address `0x6B` first. Routine diagnostics never write charger settings. Periodic sampling
 skips the latched fault register REG09.
 
 Run `host/hatsu-voltage.sh --faults` to **consume and save the fault history**.
@@ -184,6 +185,32 @@ pending, 2 complete, 3 identification failed, 4 history read failed, and
 5 only history is valid. Failed I2C transfers are never retried automatically.
 A set `WATCHDOG_FAULT` bit is expected in standalone mode. Check the separate
 charge fault field for a charging safety timer expiry.
+
+### Supervised left P1.09 experiment
+
+Only `hatsu-left-p109-debug.uf2` includes `CONFIG_HATSU_P109_TEST`. It boots
+with P1.09 untouched. The stock R1.00.26 charger initialization drives this
+pin low. Its connection to the charger's active-low enable input is inferred.
+The test targets the observed left board configuration with USB data connected,
+Qi disconnected and an operator present. It is not a continuous charging mode.
+
+An explicit encrypted write to `82a1058f-3ac8-4dcb-b50b-0a84fdfbd159` within
+five minutes of boot requests one test. It consumes the same fault snapshot
+as `--faults`, so a prior fault capture prevents the test. The firmware checks
+the chip, power, cell voltage (3200–3500 mV), faults, pin and charger settings.
+It lowers the input limit to 100 mA and fast and precharge settings to 60 mA,
+checks readback and verifies charging is still off before pulling P1.09 low.
+An independent kernel timer releases the line after at most two seconds under
+normal interrupt operation. The worker releases it earlier on completion or error.
+Only after verifying release and the disabled phase can it restore the original
+settings. If stopping cannot be confirmed it attempts to set fast-charge current
+to zero when the reduced setting is still present. No protection is disabled.
+
+`host/hatsu-voltage.sh --p109` reads the cached result without activating the
+pin. REG08 bits 4–3 show the phase. The active field records a precharge or
+fast charge observation, or zero if none was seen. Check the sample count,
+release phase and restore flag. A phase change alone cannot establish actual
+battery current. Disconnect USB if stopping or restoration fails.
 
 ### USB battery reporting
 

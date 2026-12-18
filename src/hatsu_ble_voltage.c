@@ -10,6 +10,11 @@
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 #include <zmk/workqueue.h>
+#ifdef CONFIG_HATSU_P109_TEST
+#include <hal/nrf_power.h>
+#include <zmk/usb.h>
+#include <string.h>
+#endif
 
 #define VOLTAGE_SERVICE_UUID \
     BT_UUID_DECLARE_128(BT_UUID_128_ENCODE(0xdef6a0d9, 0xd801, 0x467c, 0xbabd, 0x064fe8c8995b))
@@ -118,19 +123,222 @@ static ssize_t read_faults(struct bt_conn *conn, const struct bt_gatt_attr *attr
     return bt_gatt_attr_read(conn, attr, buf, len, offset, &pair, sizeof(pair));
 }
 
-static void sample_voltage(struct k_work *work);
-K_WORK_DELAYABLE_DEFINE(voltage_work, sample_voltage);
-
-/* Use the same queue as ZMK battery reporting. Keep I2C off the Bluetooth RX
- * thread and continue sampling after the normal battery timer stops at idle. */
-static void sample_voltage(struct k_work *work) {
+static uint16_t measure_cell_mv(void) {
     struct sensor_value voltage;
     uint16_t mv = 0;
     if (device_is_ready(gauge) && sensor_sample_fetch_chan(gauge, SENSOR_CHAN_VOLTAGE) == 0 &&
         sensor_channel_get(gauge, SENSOR_CHAN_VOLTAGE, &voltage) == 0) {
         mv = voltage.val1 * 1000 + voltage.val2 / 1000;
     }
+    return mv;
+}
 
+#ifdef CONFIG_HATSU_P109_TEST
+#define P109_UUID \
+    BT_UUID_DECLARE_128(BT_UUID_128_ENCODE(0x82a1058f, 0x3ac8, 0x4dcb, 0xb50b, 0x0a84fdfbd159))
+#define TEST_PIN 9
+#define PIN_RELEASED (GPIO_PIN_CNF_INPUT_Disconnect << GPIO_PIN_CNF_INPUT_Pos)
+#define PIN_LOW (GPIO_PIN_CNF_DIR_Output | (GPIO_PIN_CNF_DRIVE_S0D1 << GPIO_PIN_CNF_DRIVE_Pos))
+
+enum pulse_state {
+    PULSE_IDLE, PULSE_PENDING, PULSE_COMPLETE, PULSE_PRECHECK_FAILED, PULSE_LIMIT_FAILED,
+    PULSE_ABORTED, PULSE_STOP_UNCONFIRMED, PULSE_RESTORE_FAILED
+};
+
+struct pulse_result {
+    uint8_t state, before, limited, active, last, after, power, samples;
+    uint8_t reg00, reg02, reg03, restored;
+    uint8_t before_mv[2], low_mv[2], after_mv[2], elapsed_ms[2];
+};
+BUILD_ASSERT(sizeof(struct pulse_result) == 20);
+static struct pulse_result pulse;
+
+/* The timer ISR can release the line even if I2C or the worker stalls. Only
+ * sink current, never drive high. Require the exact reset state before use. */
+static void release_pin(struct k_timer *timer) {
+    NRF_P1->PIN_CNF[TEST_PIN] = PIN_RELEASED;
+}
+K_TIMER_DEFINE(pulse_timer, release_pin, NULL);
+
+static bool usb_ready(void) {
+    return nrf_power_usbregstatus_vbusdet_get(NRF_POWER) && zmk_usb_is_hid_ready();
+}
+
+static bool pin_free(void) {
+    return NRF_P1->PIN_CNF[TEST_PIN] == PIN_RELEASED && !(NRF_P1->OUT & BIT(TEST_PIN));
+}
+
+/* Restrict the experiment to the observed idle configuration on this unit.
+ * REG00 input 100 mA, REG02 fast charge 60 mA, REG03 precharge 60 mA.
+ * Preserve all other fields, including termination, voltage and safety timers. */
+static const uint8_t original[] = {0x17, 0x1a, 0xa2, 0x22, 0x58, 0x9f, 0x66, 0x4c};
+static const uint8_t reduced[] = {0x00, 0x1a, 0x81, 0x02, 0x58, 0x9f, 0x66, 0x4c};
+
+static bool valid_power(const struct charger_sample *s) {
+    return s->result == SAMPLE_OK && usb_ready() && (s->values[1] & 0xe6) == 0x44 &&
+           (s->values[2] & 0xcc) == 0x80;
+}
+
+static bool change_limit(uint8_t reg, uint8_t from, uint8_t to) {
+    uint8_t value;
+    return i2c_reg_read_byte(bus, SGM41511_ADDR, reg, &value) == 0 && value == from &&
+           i2c_reg_write_byte(bus, SGM41511_ADDR, reg, to) == 0 &&
+           i2c_reg_read_byte(bus, SGM41511_ADDR, reg, &value) == 0 && value == to;
+}
+
+static void run_pulse(struct k_work *work) {
+    struct pulse_result r = {.state = PULSE_PRECHECK_FAILED};
+    k_spinlock_key_t lock;
+    /* This command reserves the same once-per-boot fault capture as --faults.
+     * Both run on the low-priority queue. Never act on a previous snapshot. */
+    capture_faults(work);
+    struct charger_sample s = sample_charger();
+    uint16_t mv = measure_cell_mv();
+    sys_put_le16(mv, r.before_mv);
+    r.before = s.values[1];
+    if (k_uptime_get() > 300000 || faults.state != FAULT_OK || (faults.current & 0x7f) || !pin_free() ||
+        mv < 3200 || mv > 3500 || !valid_power(&s) || (r.before & 0x18) ||
+        memcmp(&s.values[3], original, sizeof(original)) != 0) {
+        goto finish;
+    }
+
+    r.state = PULSE_LIMIT_FAILED;
+    if (!change_limit(2, original[2], reduced[2]) ||
+        !change_limit(3, original[3], reduced[3]) ||
+        !change_limit(0, original[0], reduced[0])) {
+        goto cleanup;
+    }
+    k_msleep(100);
+    s = sample_charger();
+    r.limited = s.values[1];
+    r.reg00 = s.values[3];
+    r.reg02 = s.values[5];
+    r.reg03 = s.values[6];
+    if (!valid_power(&s) || (r.limited & 0x18) || !pin_free() ||
+        memcmp(&s.values[3], reduced, sizeof(reduced)) != 0) {
+        goto cleanup;
+    }
+
+    r.state = PULSE_ABORTED;
+    unsigned int key = irq_lock();
+    int64_t start = k_uptime_get();
+    k_timer_start(&pulse_timer, K_MSEC(2000), K_NO_WAIT);
+    NRF_P1->PIN_CNF[TEST_PIN] = PIN_LOW;
+    irq_unlock(key);
+    for (int i = 0; i < 20; i++) {
+        k_msleep(90);
+        if (!usb_ready() || NRF_P1->PIN_CNF[TEST_PIN] != PIN_LOW ||
+            (NRF_P1->IN & BIT(TEST_PIN))) {
+            break;
+        }
+        s = sample_charger();
+        if (!valid_power(&s) || memcmp(&s.values[3], reduced, sizeof(reduced)) != 0 ||
+            NRF_P1->PIN_CNF[TEST_PIN] != PIN_LOW) {
+            break;
+        }
+        r.last = s.values[1];
+        r.power = s.values[2];
+        r.samples++;
+        if ((r.last & 0x18) == 0x08 || (r.last & 0x18) == 0x10) {
+            r.active = r.last;
+        }
+        if (i == 9 || i == 19) {
+            mv = measure_cell_mv();
+            sys_put_le16(mv, r.low_mv);
+            if (mv < 3200 || mv > 3500) {
+                break;
+            }
+        }
+        if (i == 19) {
+            r.state = PULSE_COMPLETE;
+        }
+    }
+    release_pin(NULL);
+    k_timer_stop(&pulse_timer);
+    sys_put_le16(k_uptime_get() - start, r.elapsed_ms);
+
+cleanup:
+    /* Never raise a limit unless the line is released and charging has
+     * stopped. A partial write or I2C error must not trigger a blind restore. */
+    k_msleep(350);
+    s = sample_charger();
+    r.after = s.values[1];
+    sys_put_le16(measure_cell_mv(), r.after_mv);
+    if (!pin_free() || !valid_power(&s) || (r.after & 0x18)) {
+        r.state = PULSE_STOP_UNCONFIRMED;
+        if (s.result == SAMPLE_OK && s.values[5] == reduced[2]) {
+            /* Request zero fast-charge current if shutdown is uncertain. */
+            change_limit(2, reduced[2], reduced[2] & 0xc0);
+        }
+        goto finish;
+    }
+    static const uint8_t restore_order[] = {3, 0, 2};
+    for (size_t i = 0; i < ARRAY_SIZE(restore_order); i++) {
+        uint8_t reg = restore_order[i];
+        s = sample_charger();
+        if (!pin_free() || !valid_power(&s) || (s.values[1] & 0x18) ||
+            (s.values[3 + reg] != original[reg] &&
+             !change_limit(reg, reduced[reg], original[reg]))) {
+            r.state = PULSE_RESTORE_FAILED;
+            goto finish;
+        }
+    }
+    s = sample_charger();
+    r.restored = valid_power(&s) && !(s.values[1] & 0x18) &&
+                 memcmp(&s.values[3], original, sizeof(original)) == 0;
+    if (!r.restored) {
+        r.state = PULSE_RESTORE_FAILED;
+    }
+finish:
+    lock = k_spin_lock(&sample_lock);
+    pulse = r;
+    k_spin_unlock(&sample_lock, lock);
+}
+K_WORK_DEFINE(pulse_work, run_pulse);
+
+static ssize_t start_pulse(struct bt_conn *conn, const struct bt_gatt_attr *attr, const void *buf,
+                           uint16_t len, uint16_t offset, uint8_t flags) {
+    static const char command[] = "P109-2s";
+    if (flags || offset || len != sizeof(command) - 1 || memcmp(buf, command, len) != 0 ||
+        !usb_ready() || k_uptime_get() > 300000) {
+        return BT_GATT_ERR(BT_ATT_ERR_WRITE_NOT_PERMITTED);
+    }
+    k_spinlock_key_t lock = k_spin_lock(&sample_lock);
+    bool start = pulse.state == PULSE_IDLE && faults.state == FAULT_IDLE;
+    if (start) {
+        pulse.state = PULSE_PENDING;
+        faults.state = FAULT_PENDING;
+    }
+    k_spin_unlock(&sample_lock, lock);
+    if (!start) {
+        return BT_GATT_ERR(BT_ATT_ERR_WRITE_NOT_PERMITTED);
+    }
+    if (k_work_submit_to_queue(zmk_workqueue_lowprio_work_q(), &pulse_work) < 0) {
+        lock = k_spin_lock(&sample_lock);
+        pulse.state = PULSE_PRECHECK_FAILED;
+        faults.state = FAULT_IDLE;
+        k_spin_unlock(&sample_lock, lock);
+        return BT_GATT_ERR(BT_ATT_ERR_UNLIKELY);
+    }
+    return len;
+}
+
+static ssize_t read_pulse(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
+                          uint16_t len, uint16_t offset) {
+    k_spinlock_key_t lock = k_spin_lock(&sample_lock);
+    struct pulse_result snapshot = pulse;
+    k_spin_unlock(&sample_lock, lock);
+    return bt_gatt_attr_read(conn, attr, buf, len, offset, &snapshot, sizeof(snapshot));
+}
+#endif
+
+static void sample_voltage(struct k_work *work);
+K_WORK_DELAYABLE_DEFINE(voltage_work, sample_voltage);
+
+/* Use the same queue as ZMK battery reporting. Keep I2C off the Bluetooth RX
+ * thread and continue sampling after the normal battery timer stops at idle. */
+static void sample_voltage(struct k_work *work) {
+    uint16_t mv = measure_cell_mv();
     struct charger_sample snapshot = sample_charger();
     k_spinlock_key_t key = k_spin_lock(&sample_lock);
     cell_mv = mv;
@@ -171,6 +379,15 @@ static ssize_t read_charger(struct bt_conn *conn, const struct bt_gatt_attr *att
     return bt_gatt_attr_read(conn, attr, buf, len, offset, &snapshot, sizeof(snapshot));
 }
 
+#ifdef CONFIG_HATSU_P109_TEST
+#define PULSE_CHARACTERISTIC \
+    BT_GATT_CHARACTERISTIC(P109_UUID, BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE, \
+                           BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT, \
+                           read_pulse, start_pulse, NULL),
+#else
+#define PULSE_CHARACTERISTIC
+#endif
+
 /* Sort after the existing static services to preserve their handles. */
 BT_GATT_SERVICE_DEFINE(zz_hatsu_voltage, BT_GATT_PRIMARY_SERVICE(VOLTAGE_SERVICE_UUID),
                        BT_GATT_CHARACTERISTIC(CELL_MV_UUID, BT_GATT_CHRC_READ,
@@ -178,7 +395,8 @@ BT_GATT_SERVICE_DEFINE(zz_hatsu_voltage, BT_GATT_PRIMARY_SERVICE(VOLTAGE_SERVICE
                        BT_GATT_CHARACTERISTIC(CHARGER_UUID, BT_GATT_CHRC_READ,
                                               BT_GATT_PERM_READ_ENCRYPT, read_charger, NULL, NULL),
                        BT_GATT_CHARACTERISTIC(FAULTS_UUID, BT_GATT_CHRC_READ,
-                                              BT_GATT_PERM_READ_ENCRYPT, read_faults, NULL, NULL));
+                                              BT_GATT_PERM_READ_ENCRYPT, read_faults, NULL, NULL),
+                       PULSE_CHARACTERISTIC);
 
 static int voltage_init(void) {
     k_work_schedule_for_queue(zmk_workqueue_lowprio_work_q(), &voltage_work, K_NO_WAIT);

@@ -7,3 +7,6 @@ include:
   - board: hatsu_right//zmk
     artifact-name: hatsu-right-debug
     cmake-args: -DCONFIG_ZMK_USB_LOGGING=y -DCONFIG_SENSOR_LOG_LEVEL_DBG=y
+  - board: hatsu_left//zmk
+    artifact-name: hatsu-left-p109-debug
+    cmake-args: -DCONFIG_ZMK_USB_LOGGING=y -DCONFIG_ZMK_STUDIO=n -DCONFIG_SENSOR_LOG_LEVEL_DBG=y -DCONFIG_HATSU_BLE_VOLTAGE_DEBUG=y -DCONFIG_HATSU_P109_TEST=y -DCONFIG_ZMK_LOW_PRIORITY_THREAD_STACK_SIZE=2048
