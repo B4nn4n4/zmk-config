@@ -3,7 +3,7 @@
 include:
   - board: hatsu_left//zmk
     artifact-name: hatsu-left-debug
-    cmake-args: -DCONFIG_ZMK_USB_LOGGING=y -DCONFIG_ZMK_STUDIO=n -DCONFIG_SENSOR_LOG_LEVEL_DBG=y
+    cmake-args: -DCONFIG_ZMK_USB_LOGGING=y -DCONFIG_ZMK_STUDIO=n -DCONFIG_SENSOR_LOG_LEVEL_DBG=y -DCONFIG_HATSU_BLE_VOLTAGE_DEBUG=y
   - board: hatsu_right//zmk
     artifact-name: hatsu-right-debug
     cmake-args: -DCONFIG_ZMK_USB_LOGGING=y -DCONFIG_SENSOR_LOG_LEVEL_DBG=y

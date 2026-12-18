@@ -140,6 +140,22 @@ flag):
 Empty `text` when on battery, so the module hides itself; `ZMK_SHOW_IDLE=1` keeps it
 visible. Classes: `charging` / `discharging` / `absent`.
 
+### Hatsu Bluetooth voltage diagnostics
+
+The manual **Build Hatsu Debug** workflow enables `CONFIG_HATSU_BLE_VOLTAGE_DEBUG`
+only in `hatsu-left-debug.uf2`. Flash the left half, connect it over Bluetooth,
+and run `host/hatsu-voltage.sh` on Linux with BlueZ, busctl and jq. Use
+`watch -n 10 host/hatsu-voltage.sh` for repeated readings with USB disconnected.
+The right half needs no update. USB debug logging replaces Studio and can
+include key activity. Restore the normal left firmware after testing.
+
+The left CW2015 is sampled every 10 seconds while awake, including idle.
+An encrypted read of characteristic `319219d2-ce0e-4ef0-9b1e-c2f31e8986be`
+in service `def6a0d9-d801-467c-babd-064fe8c8995b` returns an unsigned 16-bit
+little-endian millivolt value. Reads fail before the first sample, after a
+sensor error or when the sample is at least 20 seconds old. Voltage alone
+cannot measure charge current or detect Qi. Standard BAS reporting is unchanged.
+
 ### USB battery reporting
 
 All three central halves also enable `src/usb_battery.c` with:
