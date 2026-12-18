@@ -13,13 +13,16 @@ Unified ZMK config for **3 keyboards × 2 base layouts** — Hatsu / Corneish Ze
 ## Shared layouts
 
 - `config/layouts/alphas.h` — QWERTY vs Colemak (plain) per-row macros (`QW_R*`, `CM_R*`). Geometries differ so only letters are shared, not full `bindings` vectors.
-- `config/behaviors/homerow.dtsi` — single `bhm` 200 ms balanced hold-tap (included via `#include`).
+- `config/behaviors/homerow.dtsi` — shared 200 ms balanced hold-taps for homerow modifiers and FUSION's A key (tap A, hold middle click).
 - `config/combos/umlauts.dtsi` — ä/ö/ü/ß combos for all three boards, parameterized by three `UML_ROW*` origin macros each keymap defines (so positions are computed, not hand-listed per board).
 - `config/west.yml` — `zmk@main` + `zmk-pmw3610-driver@main` for Tractyl trackball.
 
 Base layers (default Colemak, runtime toggle, not separate UF2s):
 - `0 BASE_COLEMAK` (plain: `Q W F P G / A R S T D`), `1 BASE_QWERTY`, `2 LOWER/NUM`, `3 RAISE/NAV`, `4 SYSTEM`, `5 MOUSE`, `6 GAMING`, `7 FUSION`
-- Flip QWERTY↔Colemak live via outer `Q+P` chord (`&tog` flip-flop) or **SYSTEM layer** `&tog` keys; reboot always returns to Colemak (runtime-only, nothing persisted). Hatsu shows white while on QWERTY.
+- Toggle layouts with the outer letter pair (Q + ; on Colemak, Q + P on QWERTY). The two SYSTEM selectors jump directly to Colemak or QWERTY. Reboot returns to Colemak. Hatsu shows white on QWERTY and has no layer color on Colemak.
+- Zen has two dedicated thumb holds on both bases. Position 37 activates MOUSE and 41 activates SYSTEM.
+- To return to Colemak from FUSION, press thumb 41 on Hatsu or Zen. GAMING uses thumb 50 on Hatsu and 40 on Zen. On Tractyl, chord Space + Enter within 50 ms to exit either mode.
+- Hatsu Studio starts locked. Hold SYSTEM and press position 5 (left innermost top key, G on Colemak or T on QWERTY) to unlock. If Studio has saved an older keymap, restore the firmware bindings from a trusted configuration before relying on the new keys.
 
 Other shared: `NUM` F-keys/numbers, `NAV` arrows/media, `SYSTEM` BT, `MOUSE` `&mkp/&mmv/&msc`. Tractyl retains `trackball_listener` + combos; Hatsu retains `bat`/`bootl`/`lc` layer-color relay.
 
@@ -86,9 +89,12 @@ Source: `config/corneish_zen.keymap · 42 keys (pos 0–41: 3×12 + 6 thumbs) ·
 ![Layer overview — Corneish Zen · 42 keys](docs/keymap-zen.svg)
 
 ### Tractyl · 33 keys
-Source: `config/tracktyl.keymap + shields/tracktyl/tracktyl.dtsi transform (3×10 + 3 thumbs) · 33 keys (pos 0–32) · 8 layers · 12 combos`
+Source: `config/tracktyl.keymap + shields/tracktyl/tracktyl.dtsi transform (3×10 + 3 thumbs) · 33 keys (pos 0–32) · 8 layers · 13 combos`
 
 **Combos (Tractyl · 33 keys)** — 50 ms timeout unless noted
+
+Only the exit chord runs on GAMING. Bootloader, reset and base flip run on the two bases only.
+Escape also runs on FUSION. Both middle-click chords run on the bases, MOUSE and FUSION.
 
 | Name | Keys (pos) | Output | Note |
 |---|---|---|---|
@@ -98,6 +104,7 @@ Source: `config/tracktyl.keymap + shields/tracktyl/tracktyl.dtsi transform (3×1
 | `combo_bootload` | 0 + 30 | `&bootloader` | Q + LOWER/Space thumb |
 | `combo_sysreset` | 0 + 24 | `&sys_reset` | Q + B |
 | `combo_base_flip` | 0 + 9 | `&tog BASE_QWERTY (flip-flop)` | Q + ; — toggles Colemak ↔ QWERTY |
+| `combo_exit_mode` | 30 + 32 | `&to BASE_COLEMAK` | Space + Enter on GAMING or FUSION |
 | `combo_ae` | 21 + 10 | `ä — &kp RA(Q)` | X + A · both bases · **40 ms** ("ax" is a real bigram) |
 | `combo_ss` | 21 + 20 | `ß — &kp RA(S)` | X + Z · both bases · Z not S ("sz"); QWERTY S shares the ring finger with X |
 | `combo_oe_cm` | 21 + 19 | `ö — &kp RA(P)` | X + O · Colemak only |
@@ -139,6 +146,8 @@ flag):
 
 Empty `text` when on battery, so the module hides itself; `ZMK_SHOW_IDLE=1` keeps it
 visible. Classes: `charging` / `discharging` / `absent`.
+If several devices match, the first charging device wins. Otherwise the module
+shows the first readable device's battery state.
 
 ### USB battery reporting
 
@@ -189,6 +198,13 @@ behavior carries a new central challenge on each split connection; the periphera
 must echo that session token in every telemetry packet. Old queued packets cannot
 restore availability after reconnect. The challenge is retried while waiting for
 telemetry, including while split discovery/subscription is still starting.
+On Hatsu, the first valid reply after reconnect also triggers a layer-color resend.
+The peripheral drops its session at disconnect.
+
+ZMK's global activity listener normally counts every input event. CMake applies
+`src/split_battery_activity.h` only to ZMK's `activity.c` to skip the private
+source on the peripheral and its proxy on the central. Other input still resets
+the idle clock. If upstream changes the registration, the build stops for review.
 
 `src/split_battery.c` polls the peripheral's raw nRF52840 VBUS detector once a
 second. It relays changed state and a ten-second heartbeat with the cached ZMK
@@ -343,8 +359,10 @@ Each board workflow uses `zmkfirmware/zmk/.github/workflows/build-user-config.ym
 with `build_matrix_path` + `config_path: config`. Artifacts keep their board-specific
 names: `hatsu-firmware`, `zen-firmware`, and `tractyl-firmware`.
 
-Local routing tests (Python with PyYAML):
-`python3 -m unittest discover -s tests -v`. Check workflow syntax with
+Run `python3 -B -m unittest discover -s tests -v` for workflow routing,
+keymaps and host tools. Use Python with PyYAML, Bash and either `sha256sum`
+or `shasum`. Install `jq` and `tclsh` to include the Waybar and OpenOCD mock
+tests. No debugger or keyboard is needed. Check workflow syntax with
 `actionlint .github/workflows/*.yml`.
 
 Local history from `zmk-config-hatsu` (MiaoBreak credits), `zmk-config-zen-2`, `zmk-config-tractyl` merged.
@@ -359,6 +377,6 @@ Tractyl: [badjeff pmw3610](https://github.com/badjeff).
 
 ## Flashing
 
-- Hatsu: hold **SYSTEM + E (left) / I (right)** → `AM_HATSU` drive → copy UF2. `settings_reset` UF2 wipes bonds if pairing stuck.
+- Hatsu: hold **SYSTEM** and press top-row position **3** (left, Colemak F / QWERTY E) or **8** (right, Colemak U / QWERTY I). Copy the matching UF2 to `AM_HATSU`. `settings_reset` UF2 wipes bonds if pairing is stuck.
 - Zen/Tractyl: double-tap reset → copy UF2 (see upstream docs).
 - If `CI` fails: `gh run view <id> --log-failed | grep -i error`.

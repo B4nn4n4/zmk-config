@@ -23,6 +23,20 @@ HEADERS = (
     "drivers/behavior.h",
 )
 ROLE_HEADERS = {
+    "zmk/events/split_peripheral_status_changed.h": """
+#pragma once
+#include "stubs.h"
+#if CONFIG_ZMK_SPLIT_ROLE_CENTRAL
+#error "Only the peripheral observes local split status"
+#endif
+typedef struct zmk_split_peripheral_status_changed { bool connected; } zmk_event_t;
+static inline const zmk_event_t *as_zmk_split_peripheral_status_changed(const zmk_event_t *ev) {
+    return ev;
+}
+#define ZMK_EV_EVENT_BUBBLE 0
+#define ZMK_LISTENER(name, fn) static int (*const registered_status)(const zmk_event_t *) = fn
+#define ZMK_SUBSCRIPTION(name, event)
+""",
     "zephyr/random/random.h": """
 #pragma once
 #include "stubs.h"
@@ -211,6 +225,26 @@ class SplitBatteryTests(unittest.TestCase):
     def test_peripheral_init_queues_without_reading_or_transmitting(self):
         self.run_case("peripheral", "init")
 
+    def test_disconnect_stops_sender_until_next_handshake(self):
+        self.run_case("peripheral", "disconnect")
+
+    def test_activity_observer_ignores_only_telemetry_on_each_role(self):
+        for central in (0, 1):
+            with self.subTest(central=central):
+                executable = self.build / f"activity-{central}"
+                command = shlex.split(os.environ.get("CC", "gcc")) + [
+                    "-std=c11", "-Wall", "-Wextra", "-Werror",
+                    f"-DCONFIG_ZMK_SPLIT_ROLE_CENTRAL={central}",
+                    "-I", str(self.build), "-I", str(HERE),
+                    "-include", str(ROOT / "src/split_battery_activity.h"),
+                    str(HERE / "activity.c"), "-o", str(executable),
+                ]
+                subprocess.run(command, check=True, timeout=60)
+                subprocess.run([executable], check=True, timeout=10)
+
+    def test_only_first_valid_echo_signals_split_readiness_even_if_events_coalesce(self):
+        self.run_case("central", "ready")
+
     def test_peripheral_new_handshake_sends_immediately_and_compares_full_nonce(self):
         self.run_case("peripheral", "session-change")
 
@@ -284,7 +318,8 @@ class SplitBatteryTests(unittest.TestCase):
                 if variant.startswith("peripheral"):
                     self.assertNotRegex(
                         self.preprocessed[variant],
-                        r"\b(?:bt_conn\w*|as_zmk_\w+|sys_rand32_get|zmk_split_central_\w+)\b",
+                        r"\b(?:bt_conn\w*|as_zmk_(?!split_peripheral_status_changed\b)\w+|"
+                        r"sys_rand32_get|zmk_split_central_\w+)\b",
                     )
         # The actual behavior source is included and linked in each role harness.
         # Its fake API registration exposes its real pressed/released callbacks.

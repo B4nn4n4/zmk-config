@@ -30,15 +30,6 @@
 / {
     behaviors {
 #include "behaviors/homerow.dtsi"
-
-        bmm: balanced_mouserow_mods {
-            compatible = "zmk,behavior-hold-tap";
-            #binding-cells = <2>;
-            tapping-term-ms = <200>;
-            quick-tap-ms = <0>;
-            flavor = "balanced";
-            bindings = <&kp>, <&mkp>;
-        };
     };
 
     combos {
@@ -77,18 +68,18 @@
                 &none  &kp CM_R1L1  &kp CM_R1L2  &kp CM_R1L3  &kp CM_R1L4  &kp CM_R1L5  &kp CM_R1R1  &kp CM_R1R2  &kp CM_R1R3  &kp CM_R1R4  &kp CM_R1R5 &none
                 &none  &bhm LSHIFT CM_R2L1  &bhm LALT CM_R2L2  &bhm LGUI CM_R2L3  &bhm LCTRL CM_R2L4  &kp CM_R2L5  &kp CM_R2R1  &bhm LCTRL CM_R2R2  &bhm LGUI CM_R2R3  &bhm LALT CM_R2R4  &bhm LSHIFT CM_R2R5 &none
                 &none  &kp CM_R3L1  &kp CM_R3L2  &kp CM_R3L3  &kp CM_R3L4  &kp CM_R3L5  &kp CM_R3R1  &kp CM_R3R2  &kp CM_R3R3  &kp CM_R3R4  &kp CM_R3R5 &none
-                                                                         &none &none &lt LOWER SPACE  &lt RAISE BSPC  &kp ENTER &none
+                                                                         &none &mo MOUSE &lt LOWER SPACE  &lt RAISE BSPC  &kp ENTER &mo SYSTEM
             >;
         };
 
-        /* 1: QWERTY — toggle via chord (Q+P) or &tog BASE_QWERTY on SYSTEM */
+        /* 1: QWERTY — toggle via chord (Q+P) or &to BASE_QWERTY on SYSTEM */
         layer_1 {
             label = "qwerty";
             bindings = <
                 &none  &kp QW_R1L1  &kp QW_R1L2  &kp QW_R1L3  &kp QW_R1L4  &kp QW_R1L5  &kp QW_R1R1  &kp QW_R1R2  &kp QW_R1R3  &kp QW_R1R4  &kp QW_R1R5 &none
                 &none  &bhm LSHIFT QW_R2L1  &bhm LALT QW_R2L2  &bhm LGUI QW_R2L3  &bhm LCTRL QW_R2L4  &kp QW_R2L5  &kp QW_R2R1  &bhm LCTRL QW_R2R2  &bhm LGUI QW_R2R3  &bhm LALT QW_R2R4  &bhm LSHIFT QW_R2R5 &none
                 &none  &kp QW_R3L1  &kp QW_R3L2  &kp QW_R3L3  &kp QW_R3L4  &kp QW_R3L5  &kp QW_R3R1  &kp QW_R3R2  &kp QW_R3R3  &kp QW_R3R4  &kp QW_R3R5 &none
-                                                                         &none &none &lt LOWER SPACE  &lt RAISE BSPC  &kp ENTER &none
+                                                                         &none &mo MOUSE &lt LOWER SPACE  &lt RAISE BSPC  &kp ENTER &mo SYSTEM
             >;
         };
 
@@ -117,7 +108,7 @@
         layer_4 {
             label = "system";
             bindings = <
-                &none  &bt BT_CLR &tog 0 &tog 1 &bootloader &sys_reset   &none &none &none &none &bt BT_CLR &none
+                &none  &bt BT_CLR &to BASE_COLEMAK &to BASE_QWERTY &bootloader &sys_reset   &none &none &none &none &bt BT_CLR &none
                 &none  &bt BT_NXT &trans &trans &trans &trans   &trans &trans &trans &trans &trans &none
                 &none  &bt BT_PRV &trans &trans &trans &trans   &trans &trans &trans &trans &trans &none
                                                                         &trans &trans &trans &trans &trans &trans
@@ -148,9 +139,9 @@
             label = "fusion";
             bindings = <
                 &none  &kp Q  &kp W  &kp E  &kp R  &kp T  &kp Y  &kp U  &kp I  &kp O  &kp P &none
-                &none  &bmm A RS(MCLK)  &bhm LALT S  &bhm LGUI D  &bhm LCTRL F  &kp G  &kp H  &bhm LCTRL J  &bhm LGUI K  &bhm LALT L  &bhm LSHIFT SEMICOLON &none
+                &none  &bmm MCLK A  &bhm LALT S  &bhm LGUI D  &bhm LCTRL F  &kp G  &kp H  &bhm LCTRL J  &bhm LGUI K  &bhm LALT L  &bhm LSHIFT SEMICOLON &none
                 &none  &kp Z  &kp X  &kp C  &kp V  &kp B  &kp N  &kp M  &kp CMMA  &kp DOT  &kp FSLH &none
-                                                                         &none &none &lt LOWER SPACE  &lt RAISE BSPC  &kp ENTER &none
+                                                                         &none &none &lt LOWER SPACE  &lt RAISE BSPC  &kp ENTER &to BASE_COLEMAK
             >;
         };
     };

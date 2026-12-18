@@ -4,7 +4,7 @@ add_subdirectory(drivers)
 
 target_sources_ifdef(CONFIG_ZMK_BACKLIGHT_MAP app PRIVATE src/backlight.c)
 target_sources_ifdef(CONFIG_ZMK_BACKLIGHT_MAP app PRIVATE src/behaviors/behavior_backlight.c)
-target_sources(app PRIVATE src/behaviors/behavior_bootloader.c)
+target_sources_ifdef(CONFIG_DT_HAS_HATSU_BEHAVIOR_BOOTLOADER_ENABLED app PRIVATE src/behaviors/behavior_bootloader.c)
 target_sources_ifdef(CONFIG_ZMK_BATTERY_INDICATOR app PRIVATE src/battery_indicator.c)
 target_sources_ifdef(CONFIG_ZMK_BATTERY_INDICATOR app PRIVATE src/behaviors/behavior_battery_indicator.c)
 target_sources_ifdef(CONFIG_ZMK_BATTERY_INDICATOR app PRIVATE src/behaviors/behavior_layer_color.c)
@@ -14,3 +14,16 @@ target_sources_ifdef(CONFIG_ZMK_CHARGE_STATE_REPORTING app PRIVATE src/charge_st
 target_sources_ifdef(CONFIG_DT_HAS_ZMK_SPLIT_BATTERY_SOURCE_ENABLED app PRIVATE src/split_battery.c)
 target_sources_ifdef(CONFIG_ZMK_SPLIT_BATTERY_TELEMETRY app PRIVATE src/behaviors/behavior_split_battery.c)
 target_sources_ifdef(CONFIG_ZMK_USB_BATTERY_REPORTING app PRIVATE src/usb_battery.c)
+
+if(CONFIG_ZMK_SPLIT_BATTERY_TELEMETRY)
+  # Only filter ZMK's activity observer. The input-split transport and ordinary
+  # input consumers must continue to receive the original events.
+  set(activity_source "${APPLICATION_SOURCE_DIR}/src/activity.c")
+  file(STRINGS "${activity_source}" activity_callback
+       REGEX "INPUT_CALLBACK_DEFINE\\(NULL, activity_input_listener, NULL\\)")
+  if(NOT activity_callback)
+    message(FATAL_ERROR "ZMK activity listener changed. Check the split battery activity filter.")
+  endif()
+  set_property(SOURCE "${activity_source}" TARGET_DIRECTORY app APPEND PROPERTY
+               COMPILE_OPTIONS "-include${CMAKE_CURRENT_SOURCE_DIR}/src/split_battery_activity.h")
+endif()

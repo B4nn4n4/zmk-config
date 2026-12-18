@@ -55,6 +55,8 @@ Coverage includes:
   central clamping, and peer available/unavailable transitions. Input capacity's
   logical range 1–101 scales exactly to 0–100%, including empty batteries on Linux
   versions that ignore unsolicited raw zero. Vendor Feature uses plain percent.
+  The scaling test decodes real interrupt bytes from both interfaces at every
+  percentage using the minimum and maximum parsed from each descriptor.
   Unavailable Input
   returns `-ENODATA` without changing output arguments; Feature validity is zero
   with zero unused values. Unavailable peers never send interrupt reports or
