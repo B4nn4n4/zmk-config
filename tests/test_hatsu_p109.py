@@ -10,6 +10,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class HatsuPulseTest(unittest.TestCase):
+    def test_retired_pulse_excluded_from_debug_builds(self):
+        matrix = (ROOT / "build-hatsu-debug.yaml").read_text()
+        self.assertNotIn("CONFIG_HATSU_P109_TEST=y", matrix)
+        self.assertNotIn("hatsu-left-p109-debug", matrix)
+
     def test_interlocks(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = (ROOT / "src/hatsu_ble_voltage.c").read_text()
