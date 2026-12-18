@@ -21,6 +21,7 @@ class HatsuChargerTest(unittest.TestCase):
             ("voltage", "319219d2-ce0e-4ef0-9b1e-c2f31e8986be"),
             ("charger", "ec27a97a-0b27-4dee-897b-9162841f97b9"),
             ("faults", "4399354c-c656-4491-aa48-6ab6b8f9de77"),
+            ("control", "122b16e4-2904-40d1-973e-ab0d508967fd"),
             ("pulse", "82a1058f-3ac8-4dcb-b50b-0a84fdfbd159"),
         ]:
             objects[f"{device}/service1/{name}"] = {
@@ -33,6 +34,8 @@ case "$*" in
     *GetManagedObjects*) echo "$OBJECTS" ;;
     *service1/voltage*ReadValue*) echo '{"data":[[205,12]]}' ;;
     *service1/charger*ReadValue*) echo "$CHARGER" ;;
+    *service1/control*ReadValue*) echo "$CHARGER" ;;
+    *service1/control*WriteValue*) echo "$*" ;;
     *service1/pulse*ReadValue*) echo "$CHARGER" ;;
     *service1/faults*ReadValue*)
         if mkdir "$0.pending" 2>/dev/null; then
@@ -47,6 +50,18 @@ esac
             env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"],
                        OBJECTS=json.dumps({"data": [objects]}), CHARGER=json.dumps({"data": [data]}))
             return subprocess.run([READER, *args], env=env, text=True, capture_output=True)
+
+    def test_control(self):
+        data = [5, 0, 0, 85, 128, 26, 3, 133, 0, 88, 159, 128, 0, 85, 205, 12, 45, 0, 6, 1]
+        result = self.read(data, "--control")
+        self.assertIn("charging 45s reason=ok P1.09=0 valid=1 3277 mV", result.stdout)
+        self.assertIn("REG00-05=03/1A/85/00/58/9F", result.stdout)
+        self.assertNotEqual(self.read(data[:-1], "--control").returncode, 0)
+        self.assertNotIn("mV", self.read([*data[:-1], 0], "--control").stdout)
+        for option, value in [("--verify-stop", b"verify"), ("--charge", b"charge"), ("--stop", b"stop")]:
+            result = self.read([], option)
+            self.assertIn("WriteValue aya{sv} " + str(len(value)) + " " +
+                          " ".join(map(str, value)) + " 1 type s request", result.stdout)
 
     def test_voltage_unchanged(self):
         self.assertEqual(self.read([]).stdout, "3277 mV\n")

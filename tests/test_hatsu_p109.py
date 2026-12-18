@@ -16,14 +16,20 @@ class HatsuPulseTest(unittest.TestCase):
         self.assertNotIn("hatsu-left-p109-debug", matrix)
 
     def test_interlocks(self):
+        self.compile_and_run("hatsu_ble_voltage", "hatsu_p109")
+
+    def test_managed_charge(self):
+        self.compile_and_run("hatsu_charger", "hatsu_charge_control")
+
+    def compile_and_run(self, module, harness):
         with tempfile.TemporaryDirectory() as tmp:
-            src = (ROOT / "src/hatsu_ble_voltage.c").read_text()
+            src = (ROOT / f"src/{module}.c").read_text()
             for header in re.findall(r'#include <((?:zephyr|hal|zmk)/[^>]+)>', src):
                 path = Path(tmp) / header
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.touch()
-            binary = Path(tmp) / "p109"
+            binary = Path(tmp) / harness
             subprocess.run(["gcc", "-std=c11", "-Wall", "-Werror", "-Wno-unused-function",
-                            "-I", tmp, "-I", ROOT, ROOT / "tests/hatsu_p109.c", "-o", binary],
+                            "-I", tmp, "-I", ROOT, ROOT / f"tests/{harness}.c", "-o", binary],
                            check=True)
             subprocess.run([binary], check=True)

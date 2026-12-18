@@ -186,6 +186,47 @@ pending, 2 complete, 3 identification failed, 4 history read failed, and
 A set `WATCHDOG_FAULT` bit is expected in standalone mode. Check the separate
 charge fault field for a charging safety timer expiry.
 
+### Supervised left USB charging
+
+Only the manual `hatsu-left-charge-debug.uf2` image enables this experiment.
+Use the left Hatsu with its intact 3.8 V, 5000 mAh pack rated for 4.35 V,
+an enumerated USB data connection and an encrypted Bluetooth connection.
+Keep Qi disconnected. Never connect or remove the pack with external power
+present. Keep the keyboard under observation throughout the test. Unplug
+USB immediately if charging resumes unexpectedly or the pack gets hot.
+
+The [SGM41511](https://www.sg-micro.com/product/SGM41511) needs both
+CHG_CONFIG and a low nCE. This build pulls P1.09 up at startup and only
+sinks it under an interrupt timer. Wiring is inferred from stock R1.00.26
+and the earlier pulse. A reset or bootloader can release the pin before
+the application starts. This is not a hardware interlock. Voltage alone
+cannot prove that a pack is installed.
+
+1. Read `host/hatsu-voltage.sh --control`. Expect idle, P1.09 high,
+   valid telemetry, REG01 0A, a plausible cell reading and REG08 phase off.
+2. With the battery installed, `--verify-stop` requests a one-second
+   60 mA test with 100 mA input. The controller must see active charging
+   followed by 55 seconds off with the pin high and CHG_CONFIG still set.
+   It then clears CHG_CONFIG. Wait for `ready`.
+3. Only `--charge` from ready requests sustained charging. It uses a 400 mA
+   input limit within a 500 mA USB request, 300 mA fast charge, 60 mA
+   precharge and termination, and the default 4.208 V target. These are
+   settings. Neither the gauge nor this control reports measured current.
+   The 40-second watchdog is serviced every eight seconds. Thermal protection,
+   termination and the six-hour safety timer stay enabled.
+4. `--stop` releases the pin immediately and queues software inhibit.
+   Observe `--control` until done after 55 seconds off. Bluetooth disconnect,
+   loss of configured USB, termination or failed checks also end the session.
+   A stall releases the pin after at most 2.5 seconds if interrupts still run.
+   No automatic restart. Investigate any locked state with power removed.
+
+The encrypted control UUID is `122b16e4-2904-40d1-973e-ab0d508967fd`.
+Reading it never starts a test. REG09 is reserved for preflight, watchdog
+checks and fault diagnosis, so the separate `--faults` command is unavailable.
+The control snapshot reports the captured pair. The left LED, USB charging
+bit and BLE charge state use the charger phase on this build. The right
+half and ordinary builds retain their previous behavior.
+
 ### Left P1.09 experiment (retired)
 
 **Do not reuse the P1.09 image from cddec89.** It is excluded from subsequent

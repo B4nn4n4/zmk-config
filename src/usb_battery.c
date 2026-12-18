@@ -3,7 +3,7 @@
  * consumer and mouse reports); this module owns HID_1 (central) and, when
  * configured, HID_2 (peripheral). It never enables USB itself.
  *
- * "Charging" means USB power is present, not measured charger current. The
+ * "Charging" uses the managed left Hatsu phase when enabled, else VBUS. The
  * peripheral relays its own VBUS reading over the split link. Qi is not sensed.
  *
  * SPDX-License-Identifier: MIT
@@ -28,6 +28,9 @@
 #include <zmk/events/usb_conn_state_changed.h>
 #include <zmk/usb.h>
 #include <zmk/workqueue.h>
+#ifdef CONFIG_HATSU_USB_CHARGER
+#include <zmk/hatsu_charger.h>
+#endif
 
 #if defined(CONFIG_ZMK_SPLIT_BATTERY_TELEMETRY)
 #include <zmk/events/split_battery_state_changed.h>
@@ -124,7 +127,11 @@ static bool battery_snapshot(const struct device *dev, struct usb_battery_report
     *report = (struct usb_battery_report){.report_id = USB_BATTERY_REPORT_ID};
     if (dev != peer_hid_dev) {
         report->level = MIN(zmk_battery_state_of_charge(), 100) + 1;
+#ifdef CONFIG_HATSU_USB_CHARGER
+        report->charging = hatsu_charge_active();
+#else
         report->charging = zmk_usb_is_powered() ? 1 : 0;
+#endif
         return true;
     }
 
@@ -227,6 +234,9 @@ static int usb_battery_listener(const zmk_event_t *eh) {
 
 ZMK_LISTENER(usb_battery, usb_battery_listener);
 ZMK_SUBSCRIPTION(usb_battery, zmk_usb_conn_state_changed);
+#ifdef CONFIG_HATSU_USB_CHARGER
+ZMK_SUBSCRIPTION(usb_battery, hatsu_charge_changed);
+#endif
 ZMK_SUBSCRIPTION(usb_battery, zmk_battery_state_changed);
 #if defined(CONFIG_ZMK_SPLIT_BATTERY_TELEMETRY)
 ZMK_SUBSCRIPTION(usb_battery, zmk_split_battery_state_changed);
