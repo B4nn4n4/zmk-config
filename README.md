@@ -13,18 +13,20 @@ Unified ZMK config for **3 keyboards × 2 base layouts** — Hatsu / Corneish Ze
 ## Shared layouts
 
 - `config/layouts/alphas.h` — QWERTY vs Colemak (plain) per-row macros (`QW_R*`, `CM_R*`). Geometries differ so only letters are shared, not full `bindings` vectors.
-- `config/behaviors/homerow.dtsi` — shared 200 ms balanced hold-taps for homerow modifiers and FUSION's A key (tap A, hold middle click).
+- `config/behaviors/homerow.dtsi` — shared 200 ms balanced hold-taps for home row modifiers.
 - `config/combos/umlauts.dtsi` — ä/ö/ü/ß combos for all three boards, parameterized by three `UML_ROW*` origin macros each keymap defines (so positions are computed, not hand-listed per board).
 - `config/west.yml` — `zmk@main` + `zmk-pmw3610-driver@main` for Tractyl trackball.
 
 Base layers (default Colemak, runtime toggle, not separate UF2s):
-- `0 BASE_COLEMAK` (plain: `Q W F P G / A R S T D`), `1 BASE_QWERTY`, `2 LOWER/NUM`, `3 RAISE/NAV`, `4 SYSTEM`, `5 MOUSE`, `6 GAMING`, `7 FUSION`
+- All boards share `0 BASE_COLEMAK` (plain `Q W F P G / A R S T D`), `1 BASE_QWERTY`, `2 LOWER/NUM`, `3 RAISE/NAV` and `4 SYSTEM`.
+- Hatsu and Zen have `5 GAMING` and `6 FUSION`. On FUSION, tap A for A or hold for Shift. The spare thumb positions (Hatsu 50 and Zen 37) are unbound on both bases and FUSION.
+- Tractyl has `5 MOUSE`, `6 GAMING` and `7 FUSION`. On FUSION, tap A for A or hold for middle click.
 - Toggle layouts with the outer letter pair (Q + ; on Colemak, Q + P on QWERTY). The two SYSTEM selectors jump directly to Colemak or QWERTY. Reboot returns to Colemak. Hatsu shows white on QWERTY and has no layer color on Colemak.
-- Zen has two dedicated thumb holds on both bases. Position 37 activates MOUSE and 41 activates SYSTEM.
+- On Zen, hold thumb 41 for SYSTEM on either base.
 - To return to Colemak from FUSION, press thumb 41 on Hatsu or Zen. GAMING uses thumb 50 on Hatsu and 40 on Zen. On Tractyl, chord Space + Enter within 50 ms to exit either mode.
 - Hatsu Studio starts locked. Hold SYSTEM and press position 5 (left innermost top key, G on Colemak or T on QWERTY) to unlock. If Studio has saved an older keymap, restore the firmware bindings from a trusted configuration before relying on the new keys.
 
-Other shared: `NUM` F-keys/numbers, `NAV` arrows/media, `SYSTEM` BT, `MOUSE` `&mkp/&mmv/&msc`. Tractyl retains `trackball_listener` + combos; Hatsu retains `bat`/`bootl`/`lc` layer-color relay.
+All boards keep F-keys and numbers on NUM, arrows and media keys on NAV, and Bluetooth controls on SYSTEM.
 
 ### Umlauts (all boards)
 
@@ -49,7 +51,7 @@ Hold **LOWER** for vertical, **RAISE** for horizontal. Reachable three ways: the
 <!-- KEYMAP-OVERVIEW-START -->
 
 ### Hatsu · 52 keys
-Source: `config/hatsu_left.keymap (symlinked as hatsu_right.keymap) · 52 keys (pos 0–51) · 8 layers · 10 combos`
+Source: `config/hatsu_left.keymap (symlinked as hatsu_right.keymap) · 52 keys (pos 0–51) · 7 layers · 10 combos`
 
 **Combos (Hatsu · 52 keys)** — 50 ms timeout unless noted
 
@@ -69,7 +71,7 @@ Source: `config/hatsu_left.keymap (symlinked as hatsu_right.keymap) · 52 keys (
 ![Layer overview — Hatsu · 52 keys](docs/keymap-hatsu.svg)
 
 ### Corneish Zen · 42 keys
-Source: `config/corneish_zen.keymap · 42 keys (pos 0–41: 3×12 + 6 thumbs) · 8 layers · 10 combos`
+Source: `config/corneish_zen.keymap · 42 keys (pos 0–41: 3×12 + 6 thumbs) · 7 layers · 10 combos`
 
 **Combos (Corneish Zen · 42 keys)** — 50 ms timeout unless noted
 
@@ -190,9 +192,10 @@ shared keymaps include
 `config/telemetry/split_battery.dtsi`. This opts both roles into
 `CONFIG_ZMK_SPLIT_BATTERY_TELEMETRY`: a virtual input source and dedicated
 `zmk,input-split` channel at register 254. It has no normal input listener or input
-processors, so telemetry cannot generate key presses or pointer movement. Upstream
-requires `ZMK_POINTING` for this transport; enabling it can also add mouse
-capabilities to HID_0 on previously non-pointing builds. Existing trackball channels
+processors, so telemetry cannot generate key presses or pointer movement. Hatsu
+and Zen compile ZMK's `input_split.c` directly with Zephyr input enabled. This
+keeps battery reporting independent of `ZMK_POINTING`. Tractyl uses ZMK's
+normal pointing build for both the trackball and telemetry. Existing trackball channels
 and the stock split battery/BLE BAS values are not repurposed. A hidden `sbat`
 behavior carries a new central challenge on each split connection; the peripheral
 must echo that session token in every telemetry packet. Old queued packets cannot
@@ -201,7 +204,7 @@ telemetry, including while split discovery/subscription is still starting.
 On Hatsu, the first valid reply after reconnect also triggers a layer-color resend.
 The peripheral drops its session at disconnect.
 
-ZMK's global activity listener normally counts every input event. CMake applies
+On Tractyl, ZMK's pointing activity listener counts every input event. CMake applies
 `src/split_battery_activity.h` only to ZMK's `activity.c` to skip the private
 source on the peripheral and its proxy on the central. Other input still resets
 the idle clock. If upstream changes the registration, the build stops for review.
@@ -276,8 +279,9 @@ Find two distinct keyboard device batteries, then inspect their UPower paths wit
 `upower --show-info <path>`. Check kernel logs for absence of duplicate-name/`-17`
 registration errors. Both HID interfaces enumerating is not sufficient proof. The left should report wired power while its USB data
 cable is connected. Connect/disconnect the **right** charging cable independently:
-only the right charging flag should change, with its own percentage. Check typing,
-mouse reports and Studio still work. Check suspend/resume, unplug/replug, and split
+only the right charging flag should change, with its own percentage. Check typing
+on all boards, Studio on Hatsu and the trackball on Tractyl. Verify that only
+Tractyl advertises a mouse. Check suspend/resume, unplug/replug, and split
 disconnect/reconnect. Inspect Feature 2 when testing missing/stale right data, not
 just a cached desktop value. Feature reads need permitted access to the selected
 hidraw devices; if that access is denied, underlying telemetry remains unverified.

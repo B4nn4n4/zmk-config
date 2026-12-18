@@ -86,7 +86,8 @@ BUILD_ASSERT(DT_PROP_BY_IDX(DT_CHOSEN(zmk_layer_colors), colors, 1) != 0 &&
                  DT_PROP_BY_IDX(DT_CHOSEN(zmk_layer_colors), colors, 2) != 0 &&
                  DT_PROP_BY_IDX(DT_CHOSEN(zmk_layer_colors), colors, 3) != 0 &&
                  DT_PROP_BY_IDX(DT_CHOSEN(zmk_layer_colors), colors, 4) != 0 &&
-                 DT_PROP_BY_IDX(DT_CHOSEN(zmk_layer_colors), colors, 5) != 0,
+                 DT_PROP_BY_IDX(DT_CHOSEN(zmk_layer_colors), colors, 5) != 0 &&
+                 DT_PROP_BY_IDX(DT_CHOSEN(zmk_layer_colors), colors, 6) != 0,
              "layer indicator colors missing from devicetree");
 #endif
 

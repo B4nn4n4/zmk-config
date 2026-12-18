@@ -15,7 +15,11 @@ target_sources_ifdef(CONFIG_DT_HAS_ZMK_SPLIT_BATTERY_SOURCE_ENABLED app PRIVATE 
 target_sources_ifdef(CONFIG_ZMK_SPLIT_BATTERY_TELEMETRY app PRIVATE src/behaviors/behavior_split_battery.c)
 target_sources_ifdef(CONFIG_ZMK_USB_BATTERY_REPORTING app PRIVATE src/usb_battery.c)
 
-if(CONFIG_ZMK_SPLIT_BATTERY_TELEMETRY)
+if(CONFIG_ZMK_SPLIT_BATTERY_TELEMETRY AND NOT CONFIG_ZMK_POINTING)
+  # ZMK normally adds this source through its pointing subdirectory. Only
+  # the split transport is needed to carry battery events on Hatsu and Zen.
+  target_sources(app PRIVATE "${APPLICATION_SOURCE_DIR}/src/pointing/input_split.c")
+elseif(CONFIG_ZMK_SPLIT_BATTERY_TELEMETRY)
   # Only filter ZMK's activity observer. The input-split transport and ordinary
   # input consumers must continue to receive the original events.
   set(activity_source "${APPLICATION_SOURCE_DIR}/src/activity.c")
