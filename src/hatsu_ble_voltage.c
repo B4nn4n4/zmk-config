@@ -71,6 +71,14 @@ static struct charger_sample sample_charger(void) {
     return sample;
 }
 
+#ifdef CONFIG_HATSU_USB_CHARGER
+/* REG09 belongs to the controller while charge control is enabled. Keep the
+ * characteristic handle stable without letting another read clear a fault. */
+static ssize_t read_faults(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
+                           uint16_t len, uint16_t offset) {
+    return BT_GATT_ERR(BT_ATT_ERR_READ_NOT_PERMITTED);
+}
+#else
 /* Only the encrypted fault characteristic requests this pair, once per boot.
  * Even a failed transfer may consume history, so never retry automatically. */
 enum fault_state {
@@ -122,6 +130,8 @@ static ssize_t read_faults(struct bt_conn *conn, const struct bt_gatt_attr *attr
     }
     return bt_gatt_attr_read(conn, attr, buf, len, offset, &pair, sizeof(pair));
 }
+
+#endif
 
 static uint16_t measure_cell_mv(void) {
     struct sensor_value voltage;

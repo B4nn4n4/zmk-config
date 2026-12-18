@@ -11,3 +11,12 @@ config HATSU_P109_TEST
     help
       Retired hardware experiment. Keep hidden and off. Releasing P1.09 did
       not stop charging and the watchdog reverted the zero-current fallback.
+
+config HATSU_USB_CHARGER
+    bool "Supervised Hatsu left USB charging"
+    depends on BOARD_HATSU_LEFT_NRF52840_ZMK && HATSU_BLE_VOLTAGE_DEBUG && ZMK_USB
+    depends on !HATSU_P109_TEST
+    help
+      Use the SGM41511 and P1.09 on the left half with an enumerated USB host.
+      Requires a verified stop check before an encrypted charging request.
+      Never starts charging at boot or when a cable is connected.
