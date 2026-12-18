@@ -143,7 +143,7 @@ visible. Classes: `charging` / `discharging` / `absent`.
 ### Hatsu Bluetooth voltage and charger diagnostics
 
 The manual **Build Hatsu Debug** workflow enables `CONFIG_HATSU_BLE_VOLTAGE_DEBUG`
-in both left diagnostic images. Use `hatsu-left-debug.uf2` for routine readings.
+in `hatsu-left-debug.uf2` for routine readings.
 Flash the left half, connect it over Bluetooth,
 and run `host/hatsu-voltage.sh` on Linux with BlueZ, busctl and jq. Use
 `watch -n 10 host/hatsu-voltage.sh` for repeated readings with USB disconnected.
@@ -186,7 +186,22 @@ pending, 2 complete, 3 identification failed, 4 history read failed, and
 A set `WATCHDOG_FAULT` bit is expected in standalone mode. Check the separate
 charge fault field for a charging safety timer expiry.
 
-### Supervised left P1.09 experiment
+### Left P1.09 experiment (retired)
+
+**Do not reuse the P1.09 image from cddec89.** It is excluded from subsequent
+debug builds. On the tested left half, REG08 stayed at 0x45 (disabled) after
+reducing the limits, then changed to 0x55 (fast charge) during a 1,923 ms
+low pulse. It still read 0x55 at the 350 ms release check. The fallback set
+fast charge to zero and the phase went back to disabled. Charging subsequently
+resumed with REG02 back at 0xA2 and REG00 still at 0x00, consistent with the
+[SGM41511 watchdog](https://www.sg-micro.com/product/SGM41511) restoring charge
+current while retaining the input limit. USB removal stopped charging.
+
+The timer bounds the GPIO pulse only. Releasing to high impedance cannot be
+relied on to stop charging, and the zero-current fallback did not persist.
+The 100 mA input limit applied during this experiment may change on reconnect.
+Verify a reliable stop mechanism and appropriate limits for the cell and
+power source before any further live test.
 
 Only `hatsu-left-p109-debug.uf2` includes `CONFIG_HATSU_P109_TEST`. It boots
 with P1.09 untouched. The stock R1.00.26 charger initialization drives this
