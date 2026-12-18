@@ -140,7 +140,7 @@ flag):
 Empty `text` when on battery, so the module hides itself; `ZMK_SHOW_IDLE=1` keeps it
 visible. Classes: `charging` / `discharging` / `absent`.
 
-### Hatsu Bluetooth voltage diagnostics
+### Hatsu Bluetooth voltage and charger diagnostics
 
 The manual **Build Hatsu Debug** workflow enables `CONFIG_HATSU_BLE_VOLTAGE_DEBUG`
 only in `hatsu-left-debug.uf2`. Flash the left half, connect it over Bluetooth,
@@ -155,6 +155,21 @@ in service `def6a0d9-d801-467c-babd-064fe8c8995b` returns an unsigned 16-bit
 little-endian millivolt value. Reads fail before the first sample, after a
 sensor error or when the sample is at least 20 seconds old. Voltage alone
 cannot measure charge current or detect Qi. Standard BAS reporting is unchanged.
+
+Run `host/hatsu-voltage.sh --charger` to read the left SGM41511 on the same
+schedule. The phase reports what the charger is doing. The current and voltage
+settings are programmed limits, not measurements. The input class reflects
+the PSEL pin and cannot distinguish a USB cable from a Qi receiver. A charge
+enable setting of 1 still requires the hardware enable pin and other charging
+conditions. The active limiting flags describe only the sampled instant.
+
+Encrypted characteristic `ec27a97a-0b27-4dee-897b-9162841f97b9` returns 12
+bytes in order: result, REG0B, REG08, REG0A, then REG00 through REG07.
+Only result 1 has a complete sample. Result 2 means the ID read failed,
+3 means an unexpected part, and 4 means a later read failed. Charger errors
+leave voltage reporting available. The firmware checks the part at I2C
+address `0x6B` first, never writes charger settings and skips the latched
+fault register REG09. See the [SGM41511 register map](https://www.sg-micro.com/product/SGM41511).
 
 ### USB battery reporting
 
@@ -314,9 +329,9 @@ Zephyr firmware build or USB enumeration on hardware.
 - **Right-half VBUS sensing is not hardware-verified.** Reading the nRF POWER
   register bypasses ZMK's central-only USB dependency, but it cannot establish that
   a particular board physically routes its charging connector to that detector.
-- **"Charging" means VBUS present.** No board here has a charger-status interface, so
-  a full battery left plugged in still reads as charging. Same signal the on-keyboard
-  indicator uses.
+- **Standard "Charging" reports mean VBUS present.** A full battery left plugged
+  in still reads as charging. Only the dedicated Hatsu debug characteristic
+  above reads the charger itself.
 - **Qi charging is not firmware-detectable.** The BLE wireless-power-source field
   reports `UNKNOWN`, not "not connected". The USB Charging bit only reflects VBUS;
   it cannot encode a separate Qi/unknown state.

@@ -1,0 +1,69 @@
+"""Exercise the BlueZ reader with synthetic busctl replies. Requires bash and jq."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+READER = Path(__file__).resolve().parents[1] / "host/hatsu-voltage.sh"
+# MiaoBreak i2c.sal register snapshot, excluding the latched fault byte.
+SAMPLE = [1, 0x14, 0x54, 0x80, 0x64, 0x16, 0x59, 0x74, 0x7F, 0x82, 0x77, 0x48]
+
+
+class HatsuChargerTest(unittest.TestCase):
+    def read(self, data, *args):
+        device = "/org/bluez/hci0/dev_TEST"
+        objects = {device: {"org.bluez.Device1": {"Connected": {"data": True}}}}
+        for name, uuid in [
+            ("voltage", "319219d2-ce0e-4ef0-9b1e-c2f31e8986be"),
+            ("charger", "ec27a97a-0b27-4dee-897b-9162841f97b9"),
+        ]:
+            objects[f"{device}/service1/{name}"] = {
+                "org.bluez.GattCharacteristic1": {"UUID": {"data": uuid}}
+            }
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "busctl"
+            stub.write_text("""#!/usr/bin/env bash
+case "$*" in
+    *GetManagedObjects*) echo "$OBJECTS" ;;
+    *service1/voltage*ReadValue*) echo '{"data":[[205,12]]}' ;;
+    *service1/charger*ReadValue*) echo "$CHARGER" ;;
+    *) exit 1 ;;
+esac
+""")
+            stub.chmod(0o755)
+            env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"],
+                       OBJECTS=json.dumps({"data": [objects]}), CHARGER=json.dumps({"data": [data]}))
+            return subprocess.run([READER, *args], env=env, text=True, capture_output=True)
+
+    def test_voltage_unchanged(self):
+        self.assertEqual(self.read([]).stdout, "3277 mV\n")
+
+    def test_capture(self):
+        result = self.read(SAMPLE, "--charger")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for field in ("fast charge (CC/CV)", "Power good=1", "VBUS good=1", "input limit 500 mA",
+                      "4600 mV", "1500 mA", "4352 mV", "300 mA",
+                      "64 16 59 74 7F 82 77 48 54 80 14"):
+            self.assertIn(field, result.stdout)
+
+    def test_status_bits_and_clamps(self):
+        data = SAMPLE.copy()
+        data[1:4] = [0x17, 0x3B, 0x6C]
+        data[6] = data[8] = 0xFF
+        output = self.read(data, "--charger").stdout
+        for field in ("terminated", "USB SDP", "Power good=0", "VBUS good=0", "overvoltage=1",
+                      "input voltage=1 input current=1 thermal=1", "3000 mA", "4624 mV"):
+            self.assertIn(field, output)
+
+    def test_errors_never_decode_partial_data(self):
+        for data in ([2, *SAMPLE[1:]], [3, *SAMPLE[1:]], [4, *SAMPLE[1:]], [1, 0, *SAMPLE[2:]],
+                     SAMPLE[:-1], [1, 256, *SAMPLE[2:]], [0] * 12):
+            with self.subTest(data=data):
+                result = self.read(data, "--charger")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertTrue(result.stderr)
