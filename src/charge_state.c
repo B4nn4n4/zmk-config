@@ -23,6 +23,9 @@
 #include <zmk/events/usb_conn_state_changed.h>
 #include <zmk/usb.h>
 #include <zmk/workqueue.h>
+#ifdef CONFIG_HATSU_USB_CHARGER
+#include <zmk/hatsu_charger.h>
+#endif
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
@@ -43,13 +46,15 @@ static void charge_state_update(struct k_work *work) {
     bt_bas_bls_set_wired_external_power_source(powered ? BT_BAS_BLS_WIRED_POWER_CONNECTED
                                                        : BT_BAS_BLS_WIRED_POWER_NOT_CONNECTED);
 
-    /*
-     * No board in this repo exposes a charger-status interface, so VBUS
-     * presence is all we have: a full battery left plugged in still reads as
-     * CHARGING. This matches what the on-keyboard indicator does.
-     */
+#ifdef CONFIG_HATSU_USB_CHARGER
+    bt_bas_bls_set_battery_charge_state(
+        hatsu_charge_active() ? BT_BAS_BLS_CHARGE_STATE_CHARGING
+                              : (powered ? BT_BAS_BLS_CHARGE_STATE_DISCHARGING_INACTIVE
+                                         : BT_BAS_BLS_CHARGE_STATE_DISCHARGING_ACTIVE));
+#else
     bt_bas_bls_set_battery_charge_state(powered ? BT_BAS_BLS_CHARGE_STATE_CHARGING
                                                 : BT_BAS_BLS_CHARGE_STATE_DISCHARGING_ACTIVE);
+#endif
 }
 
 K_WORK_DEFINE(charge_state_work, charge_state_update);
@@ -61,6 +66,9 @@ static int charge_state_listener(const zmk_event_t *eh) {
 
 ZMK_LISTENER(charge_state, charge_state_listener);
 ZMK_SUBSCRIPTION(charge_state, zmk_usb_conn_state_changed);
+#ifdef CONFIG_HATSU_USB_CHARGER
+ZMK_SUBSCRIPTION(charge_state, hatsu_charge_changed);
+#endif
 
 static int charge_state_init(void) {
     return k_work_submit_to_queue(zmk_workqueue_lowprio_work_q(), &charge_state_work);

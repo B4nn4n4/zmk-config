@@ -51,6 +51,16 @@ config ZMK_BATTERY_INDICATOR_CHARGING
     bool "Pulse the battery bar while USB power is connected"
     default y
 
+config HATSU_BLE_VOLTAGE_DEBUG
+    bool "Expose the left Hatsu cell voltage over Bluetooth for diagnostics"
+    depends on BOARD_HATSU_LEFT && ZMK_SPLIT_ROLE_CENTRAL && ZMK_BLE && CW2015
+    depends on ZMK_USB_LOGGING || ZMK_STUDIO
+    help
+      Sample the CW2015 every ten seconds while awake, including idle, and
+      allow encrypted GATT reads of the latest cell voltage in millivolts.
+      The standard Hatsu left build keeps Studio and uses the same encrypted
+      voltage and charger reads as the left USB logging builds.
+
 config ZMK_CHARGE_STATE_REPORTING
     bool "Report USB charge state to the BLE host (BAS 1.1 Battery Level Status)"
     depends on ZMK_BLE && BT_BAS && USB_DEVICE_STACK

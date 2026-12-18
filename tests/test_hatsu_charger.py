@@ -1,0 +1,126 @@
+"""Exercise the BlueZ reader with synthetic busctl replies. Requires bash and jq."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+READER = Path(__file__).resolve().parents[1] / "host/hatsu-voltage.sh"
+# MiaoBreak i2c.sal register snapshot, excluding the latched fault byte.
+SAMPLE = [1, 0x14, 0x54, 0x80, 0x64, 0x16, 0x59, 0x74, 0x7F, 0x82, 0x77, 0x48]
+
+
+class HatsuChargerTest(unittest.TestCase):
+    def read(self, data, *args):
+        device = "/org/bluez/hci0/dev_TEST"
+        objects = {device: {"org.bluez.Device1": {"Connected": {"data": True}}}}
+        for name, uuid in [
+            ("voltage", "319219d2-ce0e-4ef0-9b1e-c2f31e8986be"),
+            ("charger", "ec27a97a-0b27-4dee-897b-9162841f97b9"),
+            ("faults", "4399354c-c656-4491-aa48-6ab6b8f9de77"),
+            ("control", "122b16e4-2904-40d1-973e-ab0d508967fd"),
+            ("pulse", "82a1058f-3ac8-4dcb-b50b-0a84fdfbd159"),
+        ]:
+            objects[f"{device}/service1/{name}"] = {
+                "org.bluez.GattCharacteristic1": {"UUID": {"data": uuid}}
+            }
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "busctl"
+            stub.write_text("""#!/usr/bin/env bash
+case "$*" in
+    *GetManagedObjects*) echo "$OBJECTS" ;;
+    *service1/voltage*ReadValue*) echo '{"data":[[205,12]]}' ;;
+    *service1/charger*ReadValue*) echo "$CHARGER" ;;
+    *service1/control*ReadValue*) echo "$CHARGER" ;;
+    *service1/control*WriteValue*) echo "$*" ;;
+    *service1/pulse*ReadValue*) echo "$CHARGER" ;;
+    *service1/faults*ReadValue*)
+        if mkdir "$0.pending" 2>/dev/null; then
+            echo '{"data":[[1,0,0]]}'
+        else
+            echo "$CHARGER"
+        fi ;;
+    *) exit 1 ;;
+esac
+""")
+            stub.chmod(0o755)
+            env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"],
+                       OBJECTS=json.dumps({"data": [objects]}), CHARGER=json.dumps({"data": [data]}))
+            return subprocess.run([READER, *args], env=env, text=True, capture_output=True)
+
+    def test_control(self):
+        data = [5, 0, 0, 85, 128, 26, 3, 133, 0, 88, 159, 128, 0, 85, 205, 12, 45, 0, 6, 1]
+        result = self.read(data, "--control")
+        self.assertIn("charging 45s reason=ok P1.09=0 valid=1 3277 mV", result.stdout)
+        self.assertIn("REG00-05=03/1A/85/00/58/9F", result.stdout)
+        self.assertNotEqual(self.read(data[:-1], "--control").returncode, 0)
+        self.assertNotIn("mV", self.read([*data[:-1], 0], "--control").stdout)
+        for option, value in [("--verify-stop", b"verify"), ("--charge", b"charge"), ("--stop", b"stop")]:
+            result = self.read([], option)
+            self.assertIn("WriteValue aya{sv} " + str(len(value)) + " " +
+                          " ".join(map(str, value)) + " 1 type s request", result.stdout)
+
+    def test_automatic_control_states(self):
+        for state, name in enumerate(("armed", "settling", "replug"), start=9):
+            result = self.read([state, 0, 1] + [0] * 17, "--control")
+            self.assertTrue(result.stdout.startswith(name + " 0s reason=ok"), result.stdout)
+
+    def test_voltage_unchanged(self):
+        self.assertEqual(self.read([]).stdout, "3277 mV\n")
+
+    def test_pulse_status(self):
+        data = [2, 69, 69, 85, 85, 69, 128, 20, 0, 129, 2, 1, 189, 12, 190, 12, 189, 12, 8, 7]
+        result = self.read(data, "--p109")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("active=55 last=55 after=45", result.stdout)
+        self.assertIn("restored=1 samples=20 elapsed=1800 ms", result.stdout)
+        self.assertIn("before=3261 low=3262 after=3261", result.stdout)
+        self.assertNotEqual(self.read([6, *data[1:]], "--p109").returncode, 0)
+
+    def test_fault_history_and_current(self):
+        result = self.read([2, 0xFE, 0x05], "--faults")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        history, current = result.stdout.splitlines()
+        self.assertIn("History REG09=0xFE | WATCHDOG_FAULT=1 boost fault=1", history)
+        self.assertIn("safety timer expired battery overvoltage=1 NTC at read=hot", history)
+        self.assertIn("REG09=0x05 | WATCHDOG_FAULT=0 boost fault=0", current)
+        self.assertIn("charge fault=none battery overvoltage=0 NTC at read=cold", current)
+
+    def test_fault_read_errors(self):
+        for data in ([3, 0, 0], [4, 0, 0], [2, 0], [2, -1, 0]):
+            result = self.read(data, "--faults")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(result.stdout)
+        partial = self.read([5, 0x20, 0], "--faults")
+        self.assertNotEqual(partial.returncode, 0)
+        self.assertIn("thermal shutdown", partial.stdout)
+        self.assertNotIn("At capture", partial.stdout)
+
+    def test_capture(self):
+        result = self.read(SAMPLE, "--charger")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for field in ("fast charge (CC/CV)", "Power good=1", "VBUS good=1", "input limit 500 mA",
+                      "4600 mV", "1500 mA", "4352 mV", "300 mA",
+                      "64 16 59 74 7F 82 77 48 54 80 14"):
+            self.assertIn(field, result.stdout)
+
+    def test_status_bits_and_clamps(self):
+        data = SAMPLE.copy()
+        data[1:4] = [0x17, 0x3B, 0x6C]
+        data[6] = data[8] = 0xFF
+        output = self.read(data, "--charger").stdout
+        for field in ("terminated", "USB SDP", "Power good=0", "VBUS good=0", "overvoltage=1",
+                      "input voltage=1 input current=1 thermal=1", "3000 mA", "4624 mV"):
+            self.assertIn(field, output)
+
+    def test_errors_never_decode_partial_data(self):
+        for data in ([2, *SAMPLE[1:]], [3, *SAMPLE[1:]], [4, *SAMPLE[1:]], [1, 0, *SAMPLE[2:]],
+                     SAMPLE[:-1], [1, 256, *SAMPLE[2:]], [0] * 12):
+            with self.subTest(data=data):
+                result = self.read(data, "--charger")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertTrue(result.stderr)
