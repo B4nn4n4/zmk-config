@@ -34,6 +34,25 @@ class BuildWorkflowsTest(unittest.TestCase):
         }
         return BOARDS if "shared" in matches else BOARDS & matches
 
+    def test_hatsu_charging_only_on_studio_central(self):
+        images = load_yaml("build-hatsu.yaml")["include"]
+        standard = [item for item in images if item["board"] == "hatsu_left//zmk"
+                    and "shield" not in item]
+        self.assertEqual(len(standard), 1)
+        self.assertEqual(standard[0]["snippet"], "studio-rpc-usb-uart")
+        args = standard[0]["cmake-args"].split()
+        for flag in ("HATSU_BLE_VOLTAGE_DEBUG=y", "HATSU_USB_CHARGER=y",
+                     "HATSU_USB_AUTO_CHARGE=y", "USB_MAX_POWER=250",
+                     "ZMK_LOW_PRIORITY_THREAD_STACK_SIZE=2048"):
+            self.assertIn("-DCONFIG_" + flag, args)
+        self.assertNotIn("-DCONFIG_ZMK_USB_LOGGING=y", args)
+        for image in images:
+            flags = image.get("cmake-args", "")
+            self.assertNotIn("HATSU_P109_TEST", flags)
+            if image != standard[0]:
+                self.assertNotIn("HATSU_USB_", flags)
+                self.assertNotIn("HATSU_BLE_VOLTAGE_DEBUG", flags)
+
     def test_board_only_changes(self):
         cases = {
             "hatsu": ["config/hatsu_left.keymap", "config/hatsu_right.conf",
