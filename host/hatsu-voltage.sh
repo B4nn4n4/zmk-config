@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# Read the left debug firmware's encrypted cell voltage via BlueZ.
+# Read the left debug firmware's encrypted battery diagnostics via BlueZ.
 set -euo pipefail
 
-uuid=319219d2-ce0e-4ef0-9b1e-c2f31e8986be
+case "$#:${1-}" in
+    0:) uuid=319219d2-ce0e-4ef0-9b1e-c2f31e8986be ;;
+    1:--charger) uuid=ec27a97a-0b27-4dee-897b-9162841f97b9 ;;
+    *) echo "Usage: $0 [--charger]" >&2; exit 2 ;;
+esac
 path=$(busctl --system --json=short call org.bluez / \
     org.freedesktop.DBus.ObjectManager GetManagedObjects |
     jq -er --arg uuid "$uuid" '
@@ -12,11 +16,51 @@ path=$(busctl --system --json=short call org.bluez / \
         | .key
         | select($objects[split("/service")[0]]["org.bluez.Device1"].Connected.data == true)
       ] | if length == 1 then .[0]
-          elif length == 0 then error("No connected Hatsu with Bluetooth voltage diagnostics")
-          else error("Multiple connected Hatsu voltage services") end')
+          elif length == 0 then error("No connected Hatsu with the requested Bluetooth diagnostics")
+          else error("Multiple connected Hatsu diagnostic services") end')
 
-busctl --system --json=short call org.bluez "$path" \
-    org.bluez.GattCharacteristic1 ReadValue 'a{sv}' 0 |
+response=$(busctl --system --json=short call org.bluez "$path" \
+    org.bluez.GattCharacteristic1 ReadValue 'a{sv}' 0)
+if (( $# == 0 )); then
     jq -er '.data[0] | if length == 2 then
               "\(.[0] + 256 * .[1]) mV"
-            else error("Invalid Hatsu voltage response") end'
+            else error("Invalid Hatsu voltage response") end' <<< "$response"
+    exit
+fi
+
+bytes=$(jq -er '.data[0] | if type == "array" and length == 12 and
+    all(.[]; type == "number" and . >= 0 and . <= 255 and . == floor)
+    then join(" ") else error("Invalid Hatsu charger response") end' <<< "$response")
+read -r result id status power r0 r1 r2 r3 r4 r5 r6 r7 <<< "$bytes"
+case "$result" in
+    1) ;;
+    2) echo "Cannot read charger ID at 0x6B" >&2; exit 1 ;;
+    3) printf 'Unexpected charger ID 0x%02X at 0x6B\n' "$id" >&2; exit 1 ;;
+    4) printf 'Charger ID 0x%02X, incomplete register read\n' "$id" >&2; exit 1 ;;
+    *) echo "Unknown charger result" >&2; exit 1 ;;
+esac
+if (( (id & 0x7c) != 0x14 )); then
+    echo "Invalid SGM41511 ID" >&2
+    exit 1
+fi
+
+# SGM41511 register tables 5–16. PSEL indicates an input class, not the connector.
+phase=("disabled" "pre-charge" "fast charge (CC/CV)" "terminated")
+input=("none" "USB SDP" "adapter" "reserved" "reserved" "reserved" "reserved" "OTG")
+ichg=$((r2 & 63))
+vreg=$((r4 >> 3))
+printf 'SGM41511 ID 0x%02X | phase %s | input class %s\n' \
+    "$id" "${phase[(status >> 3) & 3]}" "${input[status >> 5]}"
+printf 'Power good=%d VBUS good=%d overvoltage=%d VSYS minimum=%d top-off=%d\n' \
+    "$((status >> 2 & 1))" "$((power >> 7))" "$((power >> 2 & 1))" "$((status & 1))" "$((power >> 3 & 1))"
+printf 'Active limiting: input voltage=%d input current=%d thermal=%d\n' \
+    "$((power >> 6 & 1))" "$((power >> 5 & 1))" "$((status >> 1 & 1))"
+printf 'Config: charge enable=%d high impedance=%d OTG=%d BATFET disable=%d safety timer=%d\n' \
+    "$((r1 >> 4 & 1))" "$((r0 >> 7))" "$((r1 >> 5 & 1))" "$((r7 >> 5 & 1))" "$((r5 >> 3 & 1))"
+printf 'Configured input limit %d mA | VINDPM setting %d mV\n' \
+    "$((100 + 100 * (r0 & 31)))" "$((3900 + 100 * (r6 & 15)))"
+printf 'Configured fast charge %d mA | voltage limit %d mV | termination setting %d mA\n' \
+    "$((60 * (ichg > 50 ? 50 : ichg)))" "$((vreg == 15 ? 4352 : 3856 + 32 * (vreg > 24 ? 24 : vreg)))" \
+    "$((60 + 60 * (r3 & 15)))"
+printf 'REG00-08,0A,0B: %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X\n' \
+    "$r0" "$r1" "$r2" "$r3" "$r4" "$r5" "$r6" "$r7" "$status" "$power" "$id"
