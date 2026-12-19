@@ -36,3 +36,11 @@ config HATSU_QI_TEST
       Only allow a short wireless session after a battery-only sample,
       external power with both wired indicators low, and an encrypted
       Bluetooth command. Keep the operator nearby throughout the test.
+
+config HATSU_QI_AUTO_CHARGE
+    bool "Start left Qi charging after a battery-to-pad transition"
+    depends on HATSU_USB_AUTO_CHARGE && !HATSU_QI_TEST
+    help
+      Require both wired indicators low and power good from the SGM41511.
+      Perform the same probe and stop check as USB. Pad removal, a cable,
+      sleep or a stop request ends the session. Bluetooth is optional.

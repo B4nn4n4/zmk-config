@@ -36,6 +36,11 @@ class HatsuPulseTest(unittest.TestCase):
         self.compile_and_run("hatsu_charger", "hatsu_charge_control",
                              "-DCONFIG_HATSU_USB_AUTO_CHARGE=1", "-DCONFIG_HATSU_QI_TEST=1")
 
+    def test_auto_qi(self):
+        self.assertNotIn("HATSU_QI_AUTO_CHARGE", (ROOT / "build-hatsu-debug.yaml").read_text())
+        self.compile_and_run("hatsu_charger", "hatsu_charge_control",
+                             "-DCONFIG_HATSU_USB_AUTO_CHARGE=1", "-DCONFIG_HATSU_QI_AUTO_CHARGE=1")
+
     def compile_and_run(self, module, harness, *flags):
         with tempfile.TemporaryDirectory() as tmp:
             src = (ROOT / f"src/{module}.c").read_text()

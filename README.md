@@ -265,6 +265,28 @@ The control snapshot reports the captured pair. The left LED, USB charging
 bit and BLE charge state use the charger phase in both modes. The right
 half and reset images do not include the charger controller.
 
+### Automatic left Qi charging
+
+The standard left Studio image enables `CONFIG_HATSU_QI_AUTO_CHARGE`.
+Wake the left half on battery alone and wait for `armed` before setting
+it on the pad. Leave USB disconnected. The receiver already supplied power
+on the tested left half with P1.00 untouched. Both wired indicators were
+low and the SGM41511 reported good input power. This combination selects Qi.
+
+The controller runs the same two-second settling delay, 60 mA probe,
+55-second stop check and 300 mA charge profile as USB. Bluetooth is optional.
+Use `host/hatsu-voltage.sh --control` to check `Qi-auto=1` (enabled),
+`Qi-source=1` (selected) and the phase. Bit 3 of the extra status byte
+selects automatic operation. Only `--stop` is accepted as a write.
+
+Lifting the board, connecting USB or entering deep sleep stops the session.
+The normal one-hour idle sleep timeout still applies on Qi. After a stop,
+completion or wake on the pad, lift the board and let it run on battery
+for about five seconds before replacing it. The controller checks four
+consecutive battery samples after receiver loss to reject brief dropouts.
+Keep the board under observation. Remove it immediately if it heats up,
+swells or smells unusual. A `locked` state requires investigation off power.
+
 ### Supervised left Qi test
 
 Only the manual debug workflow builds `hatsu-left-qi-test.uf2`. This image
@@ -396,7 +418,7 @@ second. It relays changed state and a ten-second heartbeat with the cached ZMK
 battery percentage. Unlike `zmk_usb_is_powered()`, this raw detector does not need
 the peripheral USB stack. **VBUS wiring on these boards is still unverified**:
 test the right cable both connected and disconnected before treating the flag as
-reliable. No charger-current/termination or Qi detection is available.
+reliable. This peripheral relay cannot measure current, termination or Qi.
 
 Reset images disable BLE but can retain the keymap's telemetry DT nodes. Their
 input-split proxy still needs the virtual source device. CMake therefore includes
@@ -501,11 +523,11 @@ Zephyr firmware build or USB enumeration on hardware.
   register bypasses ZMK's central-only USB dependency, but it cannot establish that
   a particular board physically routes its charging connector to that detector.
 - **Charging is inferred from VBUS except on a managed Hatsu left half.**
-  That half reports the actual wired charger phase. The right half still
+  That half reports the actual charger phase on USB and Qi. The right half still
   reports its own VBUS state.
-- **Qi is unverified.** BLE reports the wireless source as `UNKNOWN`.
-  The left controller holds P1.09 high without a configured USB connection,
-  which may prevent wireless charging. Do not rely on Qi with this firmware.
+- **Qi source detection is specific to Hatsu Left.** Standard BLE reports
+  the charge phase and leaves the wireless source field `UNKNOWN`. The
+  diagnostic control reports the inferred source. Right Qi remains unverified.
 - **USB reports require a central data connection**, not a charge-only cable. The
   right half additionally requires a live internal split link. The separate BLE
   central signal remains available without a USB host connection.

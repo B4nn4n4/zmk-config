@@ -67,7 +67,8 @@ case "$1" in
                 "$preterm" "$target" "$timer"
         fi
         if [[ -n $source ]]; then
-            printf ' VBUS=%d P0.05=%d Qi-test-source=%d' "$((source & 1))" "$((source >> 1 & 1))" "$((source >> 2 & 1))"
+            printf ' VBUS=%d P0.05=%d Qi-source=%d Qi-auto=%d' "$((source & 1))" \
+                "$((source >> 1 & 1))" "$((source >> 2 & 1))" "$((source >> 3 & 1))"
         fi
         printf ' REG09 capture=%02X/%02X probe=%02X watchdog=%d\n' \
             "$history" "$fault" "$probe" "$kicks"
