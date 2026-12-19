@@ -262,9 +262,12 @@ The encrypted control UUID is `122b16e4-2904-40d1-973e-ab0d508967fd`.
 Reading it never starts a test. The controller reserves REG09 for start
 checks and fault diagnosis. Periodic samples and watchdog service skip
 REG09, and the separate `--faults` command is unavailable.
-The control snapshot reports the captured pair. The left LED, USB charging
-bit and BLE charge state use the charger phase in both modes. Reset images
-omit the charger controller.
+The control snapshot reports the captured REG09 history and current values,
+or marks any unavailable bytes. Capture validity is unknown on older firmware.
+Use the matching host reader with new firmware. Older readers include the
+capture flags in the displayed probe value.
+The left LED, USB charging bit and BLE charge state use the charger phase in
+both modes. Reset images omit the charger controller.
 
 ### Automatic Hatsu Qi charging
 
@@ -446,24 +449,10 @@ if you notice heat, swelling, unusual smells or unexpected charging.
 
 ### Left P1.09 experiment (retired)
 
-**Do not reuse the P1.09 image from cddec89.** It is excluded from subsequent
-debug builds. On the tested left half, REG08 stayed at 0x45 (disabled) after
-reducing the limits, then changed to 0x55 (fast charge) during a 1,923 ms
-low pulse. It still read 0x55 at the 350 ms release check. The fallback set
-fast charge to zero and the phase went back to disabled. Charging subsequently
-resumed with REG02 back at 0xA2 and REG00 still at 0x00, consistent with the
-[SGM41511 watchdog](https://www.sg-micro.com/product/SGM41511) restoring charge
-current while retaining the input limit. USB removal stopped charging.
-
-The timer bounds the GPIO pulse only. Releasing to high impedance cannot be
-relied on to stop charging, and the zero-current fallback did not persist.
-The 100 mA input limit applied during this experiment may change on reconnect.
-Verify a reliable stop mechanism and appropriate limits for the cell and
-power source before any further live test.
-
-The retired firmware and its writable Bluetooth characteristic have been
-removed. The host reader retains `--p109` for read-only inspection of a
-cached result on an older image. Do not flash that image to collect a result.
+**Do not flash the retired P1.09 image from cddec89.** Releasing the pin to
+high impedance failed to stop charging, and charging resumed after the
+zero-current fallback. The host reader retains `--p109` for read-only
+inspection of a cached result on an older image.
 
 ### USB battery reporting
 
@@ -543,7 +532,7 @@ Charging (page `0x85`, usage `0x44`) occupies bit 0 of the next byte. The final 
 is an always-released Consumer Mute bit with padding. This gives Linux an ordinary
 input capability so it does not discard a battery-only interface; it never sends
 a Mute press. `GET_REPORT` returns a fresh snapshot of ZMK's cached battery level
-and USB power state. Interrupt reports run on battery/USB events and every 30
+and the board's charging flag. Interrupt reports run on battery/USB events and every 30
 seconds while configured, with one-second retries on write errors. Suspended USB
 is not woken for telemetry; resume/reconnect restarts reports.
 
@@ -590,10 +579,13 @@ upower --enumerate
 
 Find two distinct keyboard device batteries, then inspect their UPower paths with
 `upower --show-info <path>`. Check kernel logs for absence of duplicate-name/`-17`
-registration errors. Both HID interfaces enumerating is not sufficient proof. The left should report wired power while its USB data
-cable is connected. Connect/disconnect the **right** charging cable independently:
-only the right charging flag should change, with its own percentage. Check typing
-on all boards, Studio on Hatsu and the trackball on Tractyl. Verify that only
+registration errors. Verify both battery readings even if both HID interfaces
+enumerate. On Zen and Tractyl, the left charging flag follows the USB
+data cable, and connecting or disconnecting the right charging cable changes
+only the right flag. Verify that each half reports its own percentage. On managed
+Hatsu, each flag follows that half's active charger phase. A plugged-in half may
+report inactive during preflight, after a stop or when the cell is full. Check
+typing on all boards, Studio on Hatsu and the trackball on Tractyl. Verify that only
 Tractyl advertises a mouse. Check suspend/resume, unplug/replug, and split
 disconnect/reconnect. Inspect Feature 2 when testing missing/stale right data, not
 just a cached desktop value. Feature reads need permitted access to the selected
