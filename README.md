@@ -219,9 +219,9 @@ cannot prove that a pack is installed.
 
 #### Automatic USB start
 
-The standard left Studio image and `hatsu-left-auto-charge-debug.uf2`
+Both standard Hatsu images and `hatsu-left-auto-charge-debug.uf2`
 enable `CONFIG_HATSU_USB_AUTO_CHARGE`.
-Wake the left half on battery alone and allow a few seconds for the
+Wake each half on battery alone and allow a few seconds for the
 `armed` state. The controller checks for no charger input and a voltage
 from 3.100 V to below 4.108 V. A boot with USB attached shows `replug`.
 Disconnect USB, let the board run on battery, then reconnect.
@@ -262,16 +262,24 @@ Reading it never starts a test. The controller reserves REG09 for start
 checks and fault diagnosis. Periodic samples and watchdog service skip
 REG09, and the separate `--faults` command is unavailable.
 The control snapshot reports the captured pair. The left LED, USB charging
-bit and BLE charge state use the charger phase in both modes. The right
-half and reset images do not include the charger controller.
+bit and BLE charge state use the charger phase in both modes. Reset images
+omit the charger controller.
 
-### Automatic left Qi charging
+### Automatic Hatsu Qi charging
 
-The standard left Studio image enables `CONFIG_HATSU_QI_AUTO_CHARGE`
-and `CONFIG_HATSU_QI_WAKE`. Let the left half reach `armed` on battery
+Both standard Hatsu images enable `CONFIG_HATSU_QI_AUTO_CHARGE`
+and `CONFIG_HATSU_QI_WAKE`. Let each half reach `armed` on battery
 alone before setting it on the pad. Leave USB disconnected. The receiver
 supplied power on the tested left half with P1.00 untouched. Both wired indicators were
 low and the SGM41511 reported good input power. This combination selects Qi.
+
+The right peripheral runs its own controller, including the gate timer,
+charger identification, register checks and cell voltage limits. It can
+charge without the left. The right pin assignments are inferred from the
+stock firmware and have not been verified electrically. P1.09 controls
+the gate, P0.05 checks for a cable and P0.04 senses the charger interrupt.
+The Bluetooth diagnostic commands, including `--stop`, target the left
+only. To stop the right, remove its USB cable and lift it off the pad.
 
 The controller runs the same two-second settling delay, 60 mA probe,
 55-second stop check and 300 mA charge profile as USB. Bluetooth is optional.
@@ -281,7 +289,7 @@ selects automatic operation. The encrypted control accepts `--stop` and
 charge limit settings. Neither can start a session.
 
 Lifting the board or connecting USB stops the Qi session. While valid Qi
-power is present, the automatic left build defers inactivity poweroff during
+power is present, each managed half defers inactivity poweroff during
 the probe, stop check, charge and solid green indication. Normal idle and
 Studio locking still run. The controller renews the sleep guard on each
 healthy poll. The guard normally expires within 2.5 seconds. After pad
@@ -302,16 +310,16 @@ Run `host/hatsu-voltage.sh --control` over Bluetooth. Bit 7 in the source
 byte indicates that bits 4–6 report `Qi-awake`, `idle` and `green80`.
 The first flag is the Qi sleep guard. It can be set while the keyboard is idle.
 
-### Waking the left half from System OFF
+### Waking from System OFF
 
-When armed on battery, the left half enables low-level SENSE on P0.04
+When armed on battery, each half enables low-level SENSE on P0.04
 alongside the normal key wake sources. The charger can pulse this line for
 several reasons. A single-use marker in GPREGRET2, a System OFF reset and
 the P0.04 latch qualify a wake for the first receiver check. The controller
 still checks both wired signals, the receiver, gate and cell before starting
 the usual probe. An ordinary reset on a powered pad cannot skip these checks.
 
-Use `host/hatsu-voltage.sh --wake` over Bluetooth to check `eligible=1`
+On the left, use `host/hatsu-voltage.sh --wake` over Bluetooth to check `eligible=1`
 on battery. After placement, `reset=0x00010000 marker=1 latch04=1` shows
 the charger interrupt was latched across System OFF. If Qi power is already
 good at the first check, `accepted=1` indicates the controller used the
@@ -326,9 +334,9 @@ Only the manual `hatsu-left-qi-wake` diagnostic image accepts the encrypted
 shortens the inactivity timeout to 30 seconds from the last input, so an
 idle board may sleep immediately. This override clears on reset.
 
-### Left RGB charging indicator
+### Hatsu RGB charging indicator
 
-On the automatic left build, the green bar pulses throughout the Qi startup
+On each managed half, the green bar pulses throughout the Qi startup
 check and charging, including idle. On USB it pulses during active charging.
 Even at 0% one LED pulses. With the limit off, all four turn solid green
 at 80% for the rest of that connection. Charging can continue while green.
@@ -337,12 +345,19 @@ phase or BLE charging flag for actual charging activity.
 The battery key and layer colors still take priority while typing. On battery,
 the existing red and green thresholds apply while active and idle stays dark.
 
-### Optional 80% limit for Hatsu Left
+### Optional 80% limit for Hatsu
 
-The standard Studio build defaults to charging past 80%. Set
-`CONFIG_HATSU_CHARGE_LIMIT_80=y` in the standard left build's CMake
+Both standard images default to charging past 80%. Set
+`CONFIG_HATSU_CHARGE_LIMIT_80=y` in both standard builds' CMake
 arguments to opt in at build time. For a runtime override, use encrypted
 Bluetooth with the paired left half. The setting persists across reboots.
+
+Flash both updated halves for policy synchronization. The left sends the
+saved override after the right answers the split session challenge, on
+changes and every 30 seconds while connected. The right saves changes
+locally and keeps its last policy while disconnected. Each half uses its
+own build default when the override is cleared. The host command confirms
+the left write only. An older left cannot send the override to the right.
 
 ```sh
 host/hatsu-voltage.sh --limit-80 on
@@ -477,14 +492,14 @@ CONFIG_USB_DEVICE_SN=""
 ```
 
 This adds **HID_1 for the left/central battery** and **HID_2 for the right/peripheral
-battery**. Both expose their own percentage and inferred charging state through
+battery**. Both expose their own percentage and charging state through
 the central's USB data connection. Each has separate endpoint buffers and battery
 reports, so older Linux kernels do not merge the two batteries into one device.
 ZMK still owns **HID_0**, and Studio's USB serial interface remains separate. The
 central battery's USB reporting is independent of BLE and
 `CONFIG_ZMK_CHARGE_STATE_REPORTING`; the right battery needs the internal BLE split
-connection, not a Bluetooth connection to the host. Peripheral firmware does not
-enable the USB stack.
+connection. Hatsu Right uses the USB device stack for host configuration
+and suspend detection. Keyboard HID output remains on the central.
 
 **The application USB serial string is intentionally empty on these centrals.**
 Linux 6.19 derives a HID battery's name from the USB serial when present. All
@@ -524,12 +539,11 @@ On Tractyl, ZMK's pointing activity listener counts every input event. CMake app
 source on the peripheral and its proxy on the central. Other input still resets
 the idle clock. If upstream changes the registration, the build stops for review.
 
-`src/split_battery.c` polls the peripheral's raw nRF52840 VBUS detector once a
-second. It relays changed state and a ten-second heartbeat with the cached ZMK
-battery percentage. Unlike `zmk_usb_is_powered()`, this raw detector does not need
-the peripheral USB stack. **VBUS wiring on these boards is still unverified**:
-test the right cable both connected and disconnected before treating the flag as
-reliable. This peripheral relay cannot measure current, termination or Qi.
+`src/split_battery.c` polls once a second. It relays changed state and a
+ten-second heartbeat with the cached ZMK battery percentage. Managed Hatsu
+Right uses the local SGM41511 charging phase for USB and Qi. Other peripherals
+use raw nRF52840 VBUS, which requires hardware verification and can only
+indicate wired power. Neither source measures current.
 
 Reset images disable BLE but can retain the keymap's telemetry DT nodes. Their
 input-split proxy still needs the virtual source device. CMake therefore includes
@@ -633,10 +647,9 @@ Zephyr firmware build or USB enumeration on hardware.
 - **Right-half VBUS sensing is not hardware-verified.** Reading the nRF POWER
   register bypasses ZMK's central-only USB dependency, but it cannot establish that
   a particular board physically routes its charging connector to that detector.
-- **Charging is inferred from VBUS except on a managed Hatsu left half.**
-  That half reports the actual charger phase on USB and Qi. The right half still
-  reports its own VBUS state.
-- **Qi source detection is specific to Hatsu Left.** Standard BLE reports
+- **Managed Hatsu halves report the charger phase on USB and Qi.**
+  Other builds infer wired power from VBUS.
+- **Qi source detection is specific to Hatsu.** Standard BLE reports
   the charge phase and leaves the wireless source field `UNKNOWN`. The
   diagnostic control reports the inferred source. Right Qi remains unverified.
 - **USB reports require a central data connection**, not a charge-only cable. The
