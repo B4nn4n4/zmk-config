@@ -7,8 +7,8 @@ case "$#:${1-}" in
     1:--charger) uuid=ec27a97a-0b27-4dee-897b-9162841f97b9 ;;
     1:--faults) uuid=4399354c-c656-4491-aa48-6ab6b8f9de77 ;;
     1:--p109) uuid=82a1058f-3ac8-4dcb-b50b-0a84fdfbd159 ;;
-    1:--control|1:--verify-stop|1:--charge|1:--stop) uuid=122b16e4-2904-40d1-973e-ab0d508967fd ;;
-    *) echo "Usage: $0 [--charger|--faults|--p109|--control|--verify-stop|--charge|--stop]" >&2; exit 2 ;;
+    1:--control|1:--verify-stop|1:--charge|1:--stop|1:--qi-test) uuid=122b16e4-2904-40d1-973e-ab0d508967fd ;;
+    *) echo "Usage: $0 [--charger|--faults|--p109|--control|--verify-stop|--charge|--stop|--qi-test]" >&2; exit 2 ;;
 esac
 path=$(busctl --system --json=short call org.bluez / \
     org.freedesktop.DBus.ObjectManager GetManagedObjects |
@@ -25,7 +25,8 @@ path=$(busctl --system --json=short call org.bluez / \
 read_bytes() {
     busctl --system --json=short call org.bluez "$path" \
         org.bluez.GattCharacteristic1 ReadValue 'a{sv}' 0 |
-        jq -er --argjson count "$1" '.data[0] | if type == "array" and length == $count and
+        jq -er --argjson count "$1" --argjson alt "${2:-$1}" '.data[0] |
+            if type == "array" and (length == $count or length == $alt) and
             all(.[]; type == "number" and . >= 0 and . <= 255 and . == floor)
             then join(" ") else error("Invalid Hatsu diagnostic response") end'
 }
@@ -50,12 +51,13 @@ fi
 case "$1" in
     --verify-stop) command_bytes=(6 118 101 114 105 102 121) ;;
     --charge) command_bytes=(6 99 104 97 114 103 101) ;;
+    --qi-test) command_bytes=(7 113 105 45 116 101 115 116) ;;
     --stop) command_bytes=(4 115 116 111 112) ;;
     --control)
-        bytes=$(read_bytes 20)
+        bytes=$(read_bytes 20 21)
         read -r mode reason high status power cfg input current preterm target timer history fault \
-            probe lo hi s0 s1 kicks valid <<< "$bytes"
-        states=(no-usb idle probing verifying ready charging stopping 'done' locked armed settling replug)
+            probe lo hi s0 s1 kicks valid source <<< "$bytes"
+        states=(no-usb idle probing verifying ready charging stopping 'done' locked armed settling replug qi-present)
         reasons=(ok io pin power cell fault config phase timeout stalled)
         printf '%s %ds reason=%s P1.09=%d valid=%d' "${states[mode]:-unknown}" \
             "$((s0 + 256*s1))" "${reasons[reason]:-unknown}" "$high" "$valid"
@@ -63,6 +65,9 @@ case "$1" in
             printf ' %d mV REG08=%02X REG0A=%02X REG00-05=%02X/%02X/%02X/%02X/%02X/%02X' \
                 "$((lo + 256*hi))" "$status" "$power" "$input" "$cfg" "$current" \
                 "$preterm" "$target" "$timer"
+        fi
+        if [[ -n $source ]]; then
+            printf ' VBUS=%d P0.05=%d Qi-test-source=%d' "$((source & 1))" "$((source >> 1 & 1))" "$((source >> 2 & 1))"
         fi
         printf ' REG09 capture=%02X/%02X probe=%02X watchdog=%d\n' \
             "$history" "$fault" "$probe" "$kicks"

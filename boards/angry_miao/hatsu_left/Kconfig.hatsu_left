@@ -28,3 +28,11 @@ config HATSU_USB_AUTO_CHARGE
       Run the stop check and charge once per physical connection to a
       configured USB host. Requires a valid battery-only sample first.
       Bluetooth is optional and can always request a stop.
+
+config HATSU_QI_TEST
+    bool "Supervised Hatsu left Qi test"
+    depends on HATSU_USB_AUTO_CHARGE
+    help
+      Only allow a short wireless session after a battery-only sample,
+      external power with both wired indicators low, and an encrypted
+      Bluetooth command. Keep the operator nearby throughout the test.

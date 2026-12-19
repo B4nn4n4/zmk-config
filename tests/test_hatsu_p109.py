@@ -23,10 +23,18 @@ class HatsuPulseTest(unittest.TestCase):
 
     def test_auto_charge(self):
         matrix = (ROOT / "build-hatsu-debug.yaml").read_text()
-        self.assertEqual(matrix.count("CONFIG_HATSU_USB_AUTO_CHARGE=y"), 1)
+        self.assertEqual(matrix.count("CONFIG_HATSU_USB_AUTO_CHARGE=y"), 2)
         self.assertIn("artifact-name: hatsu-left-auto-charge-debug", matrix)
         self.compile_and_run("hatsu_charger", "hatsu_charge_control",
                              "-DCONFIG_HATSU_USB_AUTO_CHARGE=1")
+
+    def test_qi_test_build(self):
+        matrix = (ROOT / "build-hatsu-debug.yaml").read_text()
+        self.assertEqual(matrix.count("CONFIG_HATSU_QI_TEST=y"), 1)
+        self.assertIn("artifact-name: hatsu-left-qi-test", matrix)
+        self.assertNotIn("HATSU_QI_TEST", (ROOT / "build-hatsu.yaml").read_text())
+        self.compile_and_run("hatsu_charger", "hatsu_charge_control",
+                             "-DCONFIG_HATSU_USB_AUTO_CHARGE=1", "-DCONFIG_HATSU_QI_TEST=1")
 
     def compile_and_run(self, module, harness, *flags):
         with tempfile.TemporaryDirectory() as tmp:

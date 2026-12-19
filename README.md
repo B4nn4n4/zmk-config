@@ -265,6 +265,33 @@ The control snapshot reports the captured pair. The left LED, USB charging
 bit and BLE charge state use the charger phase in both modes. The right
 half and reset images do not include the charger controller.
 
+### Supervised left Qi test
+
+Only the manual debug workflow builds `hatsu-left-qi-test.uf2`. This image
+keeps Studio and automatic USB charging. It leaves the receiver control
+P1.00 untouched. Stock R1.00.26 reads P0.05 in its USB interrupt handler.
+The test observes that pin as an input and also checks nRF VBUS and the
+SGM41511 power flags. These signals cannot identify a pad by themselves.
+
+Use the original, intact battery and a known working pad. Stay nearby.
+Never use USB and Qi together. Remove the keyboard from the pad immediately
+if you notice heat, swelling, unusual smells or unexpected charging.
+
+1. Check `host/hatsu-voltage.sh --control` on USB. Confirm VBUS and P0.05
+   are both high. Unplug USB and wait for `armed` with both readings low.
+2. Place the left half on the pad. Check for `qi-present`, both wired
+   signals low, P1.09 high, valid cell voltage, and power good with
+   `--charger`. Stop if any check fails. The test image appends one byte
+   to the 20-byte control value (bits 0–2 are VBUS, P0.05 and Qi selection).
+3. Only then send `host/hatsu-voltage.sh --qi-test` once. The encrypted
+   request runs the same 60 mA probe, 55-second inhibit check and 300 mA
+   charge profile as USB. Sustained charging stops after about 117 seconds.
+   The gate timer can release the pin independently within 2.5 seconds.
+4. Monitor `--control` through the stop. `--stop`, Bluetooth disconnect,
+   sleep and wired power detection release the gate. Pad removal is polled.
+   Confirm the charger is inactive with P1.09 high before removing the pad.
+   A new test requires a fresh battery-only sample and another command.
+
 ### Left P1.09 experiment (retired)
 
 **Do not reuse the P1.09 image from cddec89.** It is excluded from subsequent
