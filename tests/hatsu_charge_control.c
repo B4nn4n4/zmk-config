@@ -143,11 +143,18 @@ static int read_policy(void *arg, void *data, size_t len) {
 #endif
 #include "src/hatsu_charger.c"
 
+static bool lift_after_power_read;
 static int i2c_reg_read_byte(const struct device *d, uint16_t addr, uint8_t reg, uint8_t *v) {
     assert(d == &dev && addr == 0x6b && reg < 12);
     if (read_error && (reg == 2 || reg == 10))
         return -1;
     *v = regs[reg];
+    if (reg == 10 && lift_after_power_read) {
+        lift_after_power_read = false;
+        regs[8] = 1;
+        regs[10] = 0;
+        no_charge = true;
+    }
     if (reg == 9) {
         fault_reads++;
         regs[reg] = 0;
@@ -507,6 +514,64 @@ static void test_qi(void) {
 }
 #endif
 #ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+static void test_qi_removal(void) {
+    /* PG drops before VBUS_GD or voltage limiting starts as the pad is lifted. */
+    for (int i = 0; i < 3; i++) {
+        qi_start();
+        int reads = fault_reads;
+        if (i == 2)
+            lift_after_power_read = true;
+        else if (i)
+            regs[10] |= BIT(6);
+        else
+            regs[8] &= ~BIT(2);
+        step(500);
+        assert(!armed && live.mode == QI_LOSS && regs[1] == INHIBIT && regs[0] == 0);
+        assert(fault_reads == reads + 2);
+        unplug();
+        assert(!qi_selected() && live.mode == NO_USB);
+        step(1000);
+        assert(live.mode == NO_USB);
+        step(1000);
+        assert(live.mode == ARMED && !armed && !hatsu_qi_keep_awake());
+    }
+    for (int i = 0; i < 10; i++) {
+        qi_start();
+        regs[10] |= BIT(6);
+        if (i == 0)
+            regs[9] = 0x20;
+        if (i == 1)
+            regs[8] |= BIT(1);
+        if (i == 2)
+            regs[10] |= BIT(2);
+        if (i == 3)
+            mock_mv = 3099;
+        if (i == 4)
+            regs[2] = 0xa2;
+        step(500);
+        assert(!armed && regs[1] == INHIBIT);
+        if (i < 5) {
+            assert(live.mode == LOCKED);
+        } else {
+            assert(live.mode == QI_LOSS);
+            regs[8] = 1;
+            regs[10] = 0;
+            if (i == 5)
+                regs[10] = 0x80;
+            if (i == 6)
+                regs[8] = 0x45;
+            if (i == 7)
+                read_error = true;
+            if (i == 8)
+                regs[1] = ENABLE;
+            step(i == 9 ? 1500 : 500);
+            assert(!armed && live.mode == LOCKED);
+        }
+        unplug();
+        assert(live.mode == LOCKED && !armed);
+    }
+}
+
 static void test_limit(void) {
     reset();
     assert(hatsu_limit_enabled() == firmware_default);
@@ -631,6 +696,7 @@ int main(void) {
         test_qi();
 #endif
 #ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+        test_qi_removal();
         test_idle_power();
         test_limit();
 #endif
