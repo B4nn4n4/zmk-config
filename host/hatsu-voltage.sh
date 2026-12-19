@@ -4,7 +4,7 @@ set -euo pipefail
 
 case "$#:${1-}" in
     0:) uuid=319219d2-ce0e-4ef0-9b1e-c2f31e8986be ;;
-    1:--charger) uuid=ec27a97a-0b27-4dee-897b-9162841f97b9 ;;
+    1:--charger|1:--pins) uuid=ec27a97a-0b27-4dee-897b-9162841f97b9 ;;
     1:--faults) uuid=4399354c-c656-4491-aa48-6ab6b8f9de77 ;;
     1:--p109) uuid=82a1058f-3ac8-4dcb-b50b-0a84fdfbd159 ;;
     1:--control|1:--verify-stop|1:--charge|1:--stop|1:--qi-test) uuid=122b16e4-2904-40d1-973e-ab0d508967fd ;;
@@ -16,7 +16,7 @@ case "$#:${1-}" in
             off) policy=2 ;;
             *) echo "Use --limit-80 on, off or default" >&2; exit 2 ;;
         esac ;;
-    *) echo "Usage: $0 [--charger|--faults|--p109|--control|--verify-stop|--charge|--stop|--qi-test|--limit-80 on|off|default]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--charger|--pins|--faults|--p109|--control|--verify-stop|--charge|--stop|--qi-test|--limit-80 on|off|default]" >&2; exit 2 ;;
 esac
 path=$(busctl --system --json=short call org.bluez / \
     org.freedesktop.DBus.ObjectManager GetManagedObjects |
@@ -156,8 +156,29 @@ if [[ $1 == --faults ]]; then
     exit 1
 fi
 
-bytes=$(read_bytes 12)
-read -r result id status power r0 r1 r2 r3 r4 r5 r6 r7 <<< "$bytes"
+bytes=$(read_bytes 12 22)
+read -ra fields <<< "$bytes"
+if (( ${#fields[@]} != 12 && (${#fields[@]} != 22 || fields[12] != 81 || fields[13] > 31) )); then
+    echo "Invalid Hatsu charger extension" >&2
+    exit 1
+fi
+if [[ $1 == --pins ]]; then
+    if (( ${#fields[@]} != 22 )); then
+        echo "This build has no Qi pin trace" >&2
+        exit 1
+    fi
+    flags=${fields[13]}
+    if (( (flags & 28) != 4 )); then
+        printf 'Pin trace inactive (setup/read error=%d noise limit=%d)\n' \
+            "$((flags >> 3 & 1))" "$((flags >> 4 & 1))" >&2
+        exit 1
+    fi
+    printf 'P0.04=%d edges=%d low_us=%d P0.25=%d edges=%d low_us=%d\n' \
+        "$((flags & 1))" "$((fields[14] + 256*fields[15]))" "$((fields[16] + 256*fields[17]))" \
+        "$((flags >> 1 & 1))" "$((fields[18] + 256*fields[19]))" "$((fields[20] + 256*fields[21]))"
+    exit 0
+fi
+read -r result id status power r0 r1 r2 r3 r4 r5 r6 r7 _ <<< "$bytes"
 case "$result" in
     1) ;;
     2) echo "Cannot read charger ID at 0x6B" >&2; exit 1 ;;
