@@ -292,6 +292,9 @@ the emergency gate release on sleep are unchanged. After a stop,
 completion or wake on the pad, lift the board and let it run on battery
 for about five seconds before replacing it. The controller checks four
 consecutive battery samples after receiver loss to reject brief dropouts.
+If power falls between register reads, `qi-loss` means the gate is already
+off. The next poll must confirm battery-only operation within one second.
+Persistent input, an inconsistent reading or a charger fault locks charging.
 Keep the board under observation. Remove it immediately if it heats up,
 swells or smells unusual. A `locked` state requires investigation off power.
 

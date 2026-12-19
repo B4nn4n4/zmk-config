@@ -86,7 +86,7 @@ case "$1" in
         bytes=$(read_bytes 20 22)
         read -r mode reason high status power cfg input current preterm target timer history fault \
             probe lo hi s0 s1 kicks valid source flags <<< "$bytes"
-        states=(no-usb idle probing verifying ready charging stopping 'done' locked armed settling replug qi-present)
+        states=(no-usb idle probing verifying ready charging stopping 'done' locked armed settling replug qi-present qi-loss)
         reasons=(ok io pin power cell fault config phase timeout stalled)
         printf '%s %ds reason=%s P1.09=%d valid=%d' "${states[mode]:-unknown}" \
             "$((s0 + 256*s1))" "${reasons[reason]:-unknown}" "$high" "$valid"

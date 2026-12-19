@@ -74,7 +74,8 @@ enum mode {
     ARMED,
     SETTLING,
     REPLUG,
-    QI_PRESENT
+    QI_PRESENT,
+    QI_LOSS
 };
 enum reason { OK, IO, PIN_ERROR, POWER, CELL, FAULT, CONFIG_ERROR, PHASE_ERROR, TIMEOUT, STALLED };
 enum command { NONE, VERIFY, START, STOP, TEST_QI };
@@ -240,6 +241,7 @@ static void transition(enum mode mode) {
 
 static void fail(enum reason why) {
     disarm();
+    bool captured = live.mode == QI_LOSS;
     if (live.mode != LOCKED) {
         live.reason = why;
         transition(LOCKED);
@@ -247,7 +249,7 @@ static void fail(enum reason why) {
     if (identified()) {
         set_reg(1, INHIBIT);
         set_reg(0, IDLE_BUDGET);
-        if (why == PHASE_ERROR || why == POWER)
+        if (!captured && (why == PHASE_ERROR || why == POWER))
             fault_pair();
     }
 }
@@ -355,6 +357,31 @@ static void arm_on_battery(void) {
 }
 
 #ifdef HATSU_HAS_QI
+/* The receiver can lose PG or enter VINDPM between the initial REG0A
+ * read and the full sample. Inhibit immediately, exactly as for a power
+ * fault. Require a clean battery-only sample on the very next poll. */
+static bool possible_qi_removal(void) {
+    uint16_t mv = sys_get_le16(live.mv);
+    uint8_t input = live.status & 0xe0;
+    return auto_qi && qi_selected() && wireless_only() && mv >= 3100 && mv <= 4250 &&
+           (input == 0x40 || input == 0) && !(live.status & BIT(1)) && !(live.power & BIT(2)) &&
+           (!(live.status & BIT(2)) || !(live.power & BIT(7)) || (live.power & BIT(6))) &&
+           matches(live.mode != CHARGING);
+}
+
+static void check_qi_loss(void) {
+    if (atomic_get(&expired) || k_uptime_get() - entered > 1000 || !wireless_only() || !sample() ||
+        !live.high || live.config != INHIBIT || live.input != IDLE_BUDGET || (live.status & 0xfe) ||
+        (live.power & 0xfc) || sys_get_le16(live.mv) < 3100 || sys_get_le16(live.mv) > 4250 ||
+        !wireless_only()) {
+        fail(POWER);
+        return;
+    }
+    atomic_set(&qi_session, 0);
+    battery_samples_needed = REARM_SAMPLES;
+    transition(NO_USB);
+}
+
 /* Only a new input after a battery-only sample can select Qi. A
  * missing USB configuration alone could also be a wall charger or suspend. */
 static void check_receiver(void) {
@@ -406,7 +433,10 @@ static void check_receiver(void) {
 static void tick(void) {
     enum command cmd = atomic_set(&request, NONE);
 #ifdef HATSU_HAS_QI
-    check_receiver();
+    if (live.mode == QI_LOSS)
+        check_qi_loss();
+    else
+        check_receiver();
 #endif
     int64_t elapsed = k_uptime_get() - entered;
     if (!vbus() && !qi_selected()) {
@@ -507,6 +537,20 @@ static void tick(void) {
     }
     if (running || live.mode == VERIFYING || cmd == VERIFY || cmd == START) {
         enum reason error = health();
+#ifdef HATSU_HAS_QI
+        if (error == POWER && (running || live.mode == VERIFYING) && possible_qi_removal()) {
+            stop_session();
+            if (live.mode == STOPPING) {
+                if (!fault_pair())
+                    fail(IO);
+                else if (live.history || live.fault)
+                    fail(FAULT);
+                else
+                    transition(QI_LOSS);
+            }
+            return;
+        }
+#endif
         if (error != OK) {
             fail(error);
             return;
