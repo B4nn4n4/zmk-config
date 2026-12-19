@@ -9,7 +9,8 @@ include:
     cmake-args: >-
       -DCONFIG_HATSU_BLE_VOLTAGE_DEBUG=y -DCONFIG_HATSU_USB_CHARGER=y
       -DCONFIG_HATSU_USB_AUTO_CHARGE=y -DCONFIG_USB_MAX_POWER=250
-      -DCONFIG_ZMK_LOW_PRIORITY_THREAD_STACK_SIZE=2048
+      -DCONFIG_ZMK_LOW_PRIORITY_THREAD_STACK_SIZE=2048 -DCONFIG_HATSU_QI_AUTO_CHARGE=y
+      -DCONFIG_HATSU_QI_WAKE=y
   - board: hatsu_right//zmk
   - board: hatsu_left//zmk
     shield: settings_reset

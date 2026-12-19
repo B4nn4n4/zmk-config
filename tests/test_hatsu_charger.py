@@ -71,6 +71,32 @@ esac
     def test_voltage_unchanged(self):
         self.assertEqual(self.read([]).stdout, "3277 mV\n")
 
+    def test_qi_test(self):
+        frame = [12, 0, 1] + [0] * 17
+        result = self.read(frame + [4], "--control")
+        self.assertIn("qi-present", result.stdout)
+        self.assertIn("VBUS=0 P0.05=0 Qi-source=1 Qi-auto=0", result.stdout)
+        self.assertIn("Qi-source=1 Qi-auto=1", self.read(frame + [12], "--control").stdout)
+        self.assertNotIn("Qi-awake", self.read(frame + [12], "--control").stdout)
+        self.assertIn("Qi-awake=1 idle=1", self.read(frame + [0xbc], "--control").stdout)
+        self.assertNotIn("Qi-source", self.read(frame, "--control").stdout)
+        self.assertNotEqual(self.read(frame + [4, 0, 0], "--control").returncode, 0)
+        self.assertIn("WriteValue aya{sv} 7 113 105 45 116 101 115 116",
+                      self.read([], "--qi-test").stdout)
+
+    def test_limit_policy(self):
+        frame = [7, 0, 1] + [0] * 17 + [0xfc]
+        self.assertIn("green80=1 limit80=1 policy=on default=0 pending=0 save-error=0 capped=1",
+                      self.read(frame + [0x43], "--control").stdout)
+        for policy, value, flags in [("default", 0, 0), ("on", 1, 3), ("off", 2, 4)]:
+            result = self.read(frame + [flags], "--limit-80", policy)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f"WriteValue aya{{sv}} 7 108 105 109 105 116 58 {value} ", result.stdout)
+            self.assertIn(f"Saved 80% limit policy: {policy}", result.stdout)
+        self.assertNotEqual(self.read(frame + [35], "--limit-80", "on").returncode, 0)
+        self.assertNotEqual(self.read(frame + [0], "--limit-80", "on").returncode, 0)
+        self.assertNotEqual(self.read(frame + [0], "--limit-80", "typo").returncode, 0)
+
     def test_pulse_status(self):
         data = [2, 69, 69, 85, 85, 69, 128, 20, 0, 129, 2, 1, 189, 12, 190, 12, 189, 12, 8, 7]
         result = self.read(data, "--p109")
@@ -106,6 +132,51 @@ esac
                       "4600 mV", "1500 mA", "4352 mV", "300 mA",
                       "64 16 59 74 7F 82 77 48 54 80 14"):
             self.assertIn(field, result.stdout)
+
+    def test_pin_trace(self):
+        marked = SAMPLE + [81, 5, 2, 1, 0, 1, 4, 0, 255, 255]
+        self.assertEqual(self.read(marked, "--charger").stdout, self.read(SAMPLE, "--charger").stdout)
+        self.assertEqual(self.read(marked, "--pins").stdout,
+                         "P0.04=1 edges=258 low_us=256 P0.25=0 edges=4 low_us=65535\n")
+        for value in (SAMPLE, marked[:-1], SAMPLE + [0] * 10, marked + [0]):
+            self.assertNotEqual(self.read(value, "--pins").returncode, 0)
+        for flags in (0, 8, 16, 36):
+            marked[13] = flags
+            self.assertNotEqual(self.read(marked, "--pins").returncode, 0)
+
+    def test_wake_report(self):
+        frame = SAMPLE + [87, 47, 0, 0, 1, 0, 2, 1, 0, 0]
+        self.assertEqual(self.read(frame, "--wake").stdout,
+                         "reset=0x00010000 marker=1 latch04=1 accepted=1 P0.04=1 "
+                         "eligible=0 test-build=1 short=0 uptime=258s\n")
+        self.assertEqual(self.read(frame, "--charger").stdout, self.read(SAMPLE, "--charger").stdout)
+        self.assertNotEqual(self.read(frame, "--pins").returncode, 0)
+        self.assertNotEqual(self.read(SAMPLE, "--wake").returncode, 0)
+        self.assertNotEqual(self.read(SAMPLE + [81, 4] + [0] * 8, "--wake").returncode, 0)
+        self.assertIn("WriteValue aya{sv} 10 115 108 101 101 112 45 116 101 115 116",
+                      self.read([], "--sleep-test").stdout)
+
+    def test_capture_requires_battery_qi_and_rearm(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            script = path / "capture"
+            script.write_bytes(READER.with_name("hatsu-qi-capture.sh").read_bytes())
+            reader = path / READER.name
+            reader.write_text("""#!/usr/bin/env bash
+case "$1" in
+    --pins) echo 'P0.04=1 edges=2 low_us=245 P0.25=1 edges=0 low_us=0' ;;
+    --control) read -r line < states || exit 1; sed -i '1d' states; echo "$line" ;;
+    *) exit 2 ;;
+esac
+""")
+            reader.chmod(0o755)
+            battery = "armed reason=ok P1.09=1 VBUS=0 P0.05=0 Qi-source=0 Qi-awake=0 idle=1"
+            qi = "settling reason=ok P1.09=1 VBUS=0 P0.05=0 Qi-source=1 Qi-awake=1 idle=1"
+            for frames, success in [([battery, qi, battery], True), ([qi, battery], False),
+                                    ([battery, qi, battery.replace("armed", "locked")], False)]:
+                (path / "states").write_text("\n".join(frames) + "\n")
+                run = subprocess.run(["bash", script], cwd=path, capture_output=True, timeout=5)
+                self.assertEqual(run.returncode == 0, success, run.stderr)
 
     def test_status_bits_and_clamps(self):
         data = SAMPLE.copy()

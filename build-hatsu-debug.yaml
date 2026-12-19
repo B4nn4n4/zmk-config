@@ -1,4 +1,4 @@
-# Manual battery-diagnostics build. USB CDC logging replaces Studio on the left.
+# Manual battery-diagnostics build. The Qi test keeps Studio instead of USB logging.
 ---
 include:
   - board: hatsu_left//zmk
@@ -13,3 +13,26 @@ include:
   - board: hatsu_left//zmk
     artifact-name: hatsu-left-auto-charge-debug
     cmake-args: -DCONFIG_ZMK_USB_LOGGING=y -DCONFIG_ZMK_STUDIO=n -DCONFIG_SENSOR_LOG_LEVEL_DBG=y -DCONFIG_HATSU_BLE_VOLTAGE_DEBUG=y -DCONFIG_HATSU_USB_CHARGER=y -DCONFIG_HATSU_USB_AUTO_CHARGE=y -DCONFIG_ZMK_LOW_PRIORITY_THREAD_STACK_SIZE=2048 -DCONFIG_USB_MAX_POWER=250
+  - board: hatsu_left//zmk
+    artifact-name: hatsu-left-qi-test
+    snippet: studio-rpc-usb-uart
+    cmake-args: >-
+      -DCONFIG_HATSU_BLE_VOLTAGE_DEBUG=y -DCONFIG_HATSU_USB_CHARGER=y
+      -DCONFIG_HATSU_USB_AUTO_CHARGE=y -DCONFIG_USB_MAX_POWER=250
+      -DCONFIG_ZMK_LOW_PRIORITY_THREAD_STACK_SIZE=2048 -DCONFIG_HATSU_QI_TEST=y
+  - board: hatsu_left//zmk
+    artifact-name: hatsu-left-qi-pins
+    snippet: studio-rpc-usb-uart
+    cmake-args: >-
+      -DCONFIG_HATSU_BLE_VOLTAGE_DEBUG=y -DCONFIG_HATSU_USB_CHARGER=y
+      -DCONFIG_HATSU_USB_AUTO_CHARGE=y -DCONFIG_USB_MAX_POWER=250
+      -DCONFIG_ZMK_LOW_PRIORITY_THREAD_STACK_SIZE=2048 -DCONFIG_HATSU_QI_AUTO_CHARGE=y
+      -DCONFIG_HATSU_QI_PIN_TRACE=y
+  - board: hatsu_left//zmk
+    artifact-name: hatsu-left-qi-wake
+    snippet: studio-rpc-usb-uart
+    cmake-args: >-
+      -DCONFIG_HATSU_BLE_VOLTAGE_DEBUG=y -DCONFIG_HATSU_USB_CHARGER=y
+      -DCONFIG_HATSU_USB_AUTO_CHARGE=y -DCONFIG_USB_MAX_POWER=250
+      -DCONFIG_ZMK_LOW_PRIORITY_THREAD_STACK_SIZE=2048 -DCONFIG_HATSU_QI_AUTO_CHARGE=y
+      -DCONFIG_HATSU_QI_WAKE=y -DCONFIG_HATSU_QI_WAKE_TEST=y
