@@ -62,3 +62,17 @@ config HATSU_QI_PIN_TRACE
       Diagnostic Studio image only. Observe P0.04 and P0.25 as inputs without
       pulls. Expose live levels and interrupt counts in charger telemetry.
       Does not enable wake or change the charging policy.
+
+config HATSU_QI_WAKE
+    bool "Wake Hatsu Left via P0.04 after sleeping on battery"
+    depends on HATSU_QI_AUTO_CHARGE && ZMK_SLEEP && !HATSU_QI_PIN_TRACE
+    help
+      Use the charger interrupt as a GPIO wake source. Only carry battery
+      qualification through a marked System OFF wake with fresh Qi power.
+
+config HATSU_QI_WAKE_TEST
+    bool "Allow a one-shot shortened idle sleep test over encrypted BLE"
+    depends on HATSU_QI_WAKE
+    help
+      On battery, allow a test client to shorten the inactivity timeout to
+      30 seconds for up to 90 seconds. Reset restores the normal timeout.

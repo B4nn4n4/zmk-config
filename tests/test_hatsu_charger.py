@@ -144,6 +144,18 @@ esac
             marked[13] = flags
             self.assertNotEqual(self.read(marked, "--pins").returncode, 0)
 
+    def test_wake_report(self):
+        frame = SAMPLE + [87, 47, 0, 0, 1, 0, 2, 1, 0, 0]
+        self.assertEqual(self.read(frame, "--wake").stdout,
+                         "reset=0x00010000 marker=1 latch04=1 accepted=1 P0.04=1 "
+                         "eligible=0 test-build=1 short=0 uptime=258s\n")
+        self.assertEqual(self.read(frame, "--charger").stdout, self.read(SAMPLE, "--charger").stdout)
+        self.assertNotEqual(self.read(frame, "--pins").returncode, 0)
+        self.assertNotEqual(self.read(SAMPLE, "--wake").returncode, 0)
+        self.assertNotEqual(self.read(SAMPLE + [81, 4] + [0] * 8, "--wake").returncode, 0)
+        self.assertIn("WriteValue aya{sv} 10 115 108 101 101 112 45 116 101 115 116",
+                      self.read([], "--sleep-test").stdout)
+
     def test_capture_requires_battery_qi_and_rearm(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)

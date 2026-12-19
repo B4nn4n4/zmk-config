@@ -267,9 +267,9 @@ half and reset images do not include the charger controller.
 
 ### Automatic left Qi charging
 
-The standard left Studio image enables `CONFIG_HATSU_QI_AUTO_CHARGE`.
-Wake the left half on battery alone and wait for `armed` before setting
-it on the pad. Leave USB disconnected. The receiver already supplied power
+The standard left Studio image enables `CONFIG_HATSU_QI_AUTO_CHARGE`
+and `CONFIG_HATSU_QI_WAKE`. Let the left half reach `armed` on battery
+alone before setting it on the pad. Leave USB disconnected. The receiver already supplied power
 on the tested left half with P1.00 untouched. Both wired indicators were
 low and the SGM41511 reported good input power. This combination selects Qi.
 
@@ -284,12 +284,12 @@ Lifting the board or connecting USB stops the Qi session. While valid Qi
 power is present, the automatic left build defers inactivity poweroff during
 the probe, stop check, charge and solid green indication. Normal idle and
 Studio locking still run. The controller renews the sleep guard on each
-healthy poll. The guard expires within 2.5 seconds of the last qualifying
-sample. The battery sleep timeout remains one hour from the last activity,
-so removing the board after an hour of idle can put it to sleep promptly.
-Wake it on battery before putting it back. The six-hour charge limit and
+healthy poll. The guard normally expires within 2.5 seconds. After pad
+removal it allows up to 5.5 seconds for the battery checks to finish.
+The battery sleep timeout remains one hour from the last activity.
+The six-hour charge limit and
 the emergency gate release on sleep are unchanged. After a stop,
-completion or wake on the pad, lift the board and let it run on battery
+completion or unqualified reset on the pad, lift the board and let it run on battery
 for about five seconds before replacing it. The controller checks four
 consecutive battery samples after receiver loss to reject brief dropouts.
 If power falls between register reads, `qi-loss` means the gate is already
@@ -301,6 +301,23 @@ swells or smells unusual. A `locked` state requires investigation off power.
 Run `host/hatsu-voltage.sh --control` over Bluetooth. Bit 7 in the source
 byte indicates that bits 4–6 report `Qi-awake`, `idle` and `green80`.
 The first flag is the Qi sleep guard. It can be set while the keyboard is idle.
+
+### Waking the left half from System OFF
+
+When armed on battery, the left half enables low-level SENSE on P0.04
+alongside the normal key wake sources. The charger can pulse this line for
+several reasons. A single-use marker in GPREGRET2, a System OFF reset and
+the P0.04 latch qualify a wake for the first receiver check. The controller
+still checks both wired signals, the receiver, gate and cell before starting
+the usual probe. An ordinary reset on a powered pad cannot skip these checks.
+
+Use `host/hatsu-voltage.sh --wake` over Bluetooth to check `eligible=1`
+on battery. After placement, check `reset=0x00010000 marker=1 latch04=1
+accepted=1`, then use `--control` to confirm actual charging.
+Only the manual `hatsu-left-qi-wake` diagnostic image accepts the encrypted
+`--sleep-test` command once per boot while eligible. For 90 seconds it
+shortens the inactivity timeout to 30 seconds from the last input, so an
+idle board may sleep immediately. This override clears on reset.
 
 ### Left RGB charging indicator
 

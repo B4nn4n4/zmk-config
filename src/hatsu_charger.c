@@ -148,6 +148,29 @@ static bool source_ready(void) {
     return configured();
 }
 
+#ifdef CONFIG_HATSU_QI_WAKE
+#define QI_IRQ_PIN 4
+#define QI_SLEEP_MARK 0x6d
+static uint32_t boot_reason;
+static bool sleep_marked, irq_latched, wake_pending, battery_seen;
+static atomic_t wake_accepted;
+static bool irq_high(void) { return (NRF_P0->IN & BIT(QI_IRQ_PIN)) != 0; }
+
+/* Capture before the GPIO driver can acknowledge PORT events. GPREGRET
+ * belongs to UF2. Only consume our own single-use marker in GPREGRET2. */
+static int capture_wake(void) {
+    boot_reason = NRF_POWER->RESETREAS;
+    irq_latched = (NRF_P0->LATCH & BIT(QI_IRQ_PIN)) != 0;
+    sleep_marked = NRF_POWER->GPREGRET2 == QI_SLEEP_MARK;
+    if (sleep_marked)
+        NRF_POWER->GPREGRET2 = 0;
+    NRF_P0->PIN_CNF[QI_IRQ_PIN] = 0;
+    wake_pending = sleep_marked && irq_latched && boot_reason == POWER_RESETREAS_OFF_Msk;
+    return 0;
+}
+SYS_INIT(capture_wake, PRE_KERNEL_1, 0);
+#endif
+
 static int init_gate(void) {
     pin_off();
     NRF_P1->OUTCLR = BIT(PIN);
@@ -386,10 +409,28 @@ static void check_qi_loss(void) {
  * missing USB configuration alone could also be a wall charger or suspend. */
 static void check_receiver(void) {
     uint8_t power;
-    if ((live.mode == ARMED || (auto_qi && live.mode == NO_USB)) && device_is_ready(bus) &&
-        wireless_only() && read_reg(10, &power) && (power & BIT(7)) && sample() && live.high &&
-        !PHASE(live.status) && wireless_only() && (live.status & 0xe6) == 0x44 &&
-        (live.power & 0xc4) == 0x80) {
+#ifdef CONFIG_HATSU_QI_WAKE
+    /* A wake opportunity lasts only through the first controller poll.
+     * A missing receiver, ordinary boot or wired source cannot use it later. */
+    bool resume = wake_pending && live.mode == NO_USB && !atomic_get(&expired) &&
+                  k_uptime_get() < 5000 && irq_high();
+    wake_pending = false;
+#endif
+    bool sampled_power = (live.mode == ARMED || (auto_qi && live.mode == NO_USB)) &&
+                         device_is_ready(bus) && wireless_only() && read_reg(10, &power);
+#ifdef CONFIG_HATSU_QI_WAKE
+    battery_seen = sampled_power && !(power & 0xfc);
+#endif
+    if (sampled_power && (power & BIT(7)) && sample() && live.high && !PHASE(live.status) &&
+        wireless_only() && (live.status & 0xe6) == 0x44 && (live.power & 0xc4) == 0x80) {
+#ifdef CONFIG_HATSU_QI_WAKE
+        /* health() requires an already selected source. Qualify the cell
+         * here, then run all normal health checks with Qi selected. */
+        if (resume && sys_get_le16(live.mv) >= 3100 && sys_get_le16(live.mv) < RECHARGE_MV) {
+            atomic_set(&wake_accepted, 1);
+            transition(ARMED);
+        }
+#endif
         /* A high cell cannot arm a new charge. Still apply the selected
          * indicator policy without allowing this path to resume charging. */
         if (live.mode == NO_USB &&
@@ -648,6 +689,57 @@ bool hatsu_qi_keep_awake(void) {
 }
 #endif
 
+#ifdef CONFIG_HATSU_QI_WAKE
+static bool published_battery;
+#ifdef CONFIG_HATSU_QI_WAKE_TEST
+static int64_t test_until;
+#endif
+
+/* Called with lock held. Never perform bus transactions during suspend. */
+static bool can_arm_wake(void) {
+    return published.mode == ARMED && published_battery && k_uptime_get() - published_at < 1500 &&
+           !vbus() && !cable_pin() && !qi_selected() && !atomic_get(&session_active) &&
+           !atomic_get(&expired) && !atomic_get(&request) && pin_high() && irq_high() &&
+           NRF_POWER->GPREGRET2 == 0;
+}
+
+void hatsu_qi_prepare_sleep(void) {
+    k_spinlock_key_t key = k_spin_lock(&lock);
+    pin_off();
+    if (can_arm_wake()) {
+        /* Both registers are write-one-to-clear. Keep the matrix LATCH
+         * bits untouched. A stuck-low charger line must not cause a loop. */
+        NRF_POWER->RESETREAS = NRF_POWER->RESETREAS;
+        NRF_P0->LATCH = BIT(QI_IRQ_PIN);
+        NRF_POWER->GPREGRET2 = QI_SLEEP_MARK;
+        NRF_P0->PIN_CNF[QI_IRQ_PIN] = GPIO_PIN_CNF_SENSE_Low << GPIO_PIN_CNF_SENSE_Pos;
+    }
+    k_spin_unlock(&lock, key);
+}
+
+#ifdef CONFIG_HATSU_QI_WAKE_TEST
+bool hatsu_qi_short_sleep(void) {
+    k_spinlock_key_t key = k_spin_lock(&lock);
+    bool shorten = k_uptime_get() < test_until && can_arm_wake();
+    k_spin_unlock(&lock, key);
+    return shorten;
+}
+#endif
+
+void hatsu_qi_wake_report(uint8_t out[10]) {
+    k_spinlock_key_t key = k_spin_lock(&lock);
+    out[0] = 'W';
+    out[1] = sleep_marked | (irq_latched << 1) | (atomic_get(&wake_accepted) << 2) |
+             (irq_high() << 3) | (can_arm_wake() << 4);
+#ifdef CONFIG_HATSU_QI_WAKE_TEST
+    out[1] |= BIT(5) | ((k_uptime_get() < test_until) << 6);
+#endif
+    sys_put_le32(boot_reason, out + 2);
+    sys_put_le32(k_uptime_get() / 1000, out + 6);
+    k_spin_unlock(&lock, key);
+}
+#endif
+
 static void poll_charge(struct k_work *work) {
     k_spinlock_key_t key = k_spin_lock(&lock);
     updating = true;
@@ -664,6 +756,16 @@ static void poll_charge(struct k_work *work) {
     sys_put_le16(MIN((now - entered) / 1000, 65535), live.seconds);
     key = k_spin_lock(&lock);
     updating = false;
+#ifdef CONFIG_HATSU_QI_WAKE
+    published_battery = battery_seen;
+    /* After a long Qi session inactivity may already exceed one hour.
+     * Allow the four battery-only samples to finish before suspending. */
+    if (live.mode == NO_USB && published.mode != NO_USB && battery_samples_needed &&
+        qi_awake_until > now)
+        qi_awake_until = now + 5500;
+    if (live.mode == ARMED)
+        qi_awake_until = 0;
+#endif
     published = live;
     published_at = now;
 #ifdef CONFIG_HATSU_QI_AUTO_CHARGE
@@ -761,6 +863,16 @@ static ssize_t write_control(struct bt_conn *conn, const struct bt_gatt_attr *at
         request_stop();
         return len;
     }
+#ifdef CONFIG_HATSU_QI_WAKE_TEST
+    if (len == 10 && !memcmp(buf, "sleep-test", 10)) {
+        k_spinlock_key_t key = k_spin_lock(&lock);
+        bool allowed = can_arm_wake() && !updating && test_until == 0;
+        if (allowed)
+            test_until = k_uptime_get() + 90000;
+        k_spin_unlock(&lock, key);
+        return allowed ? len : BT_GATT_ERR(BT_ATT_ERR_WRITE_NOT_PERMITTED);
+    }
+#endif
 #ifdef CONFIG_HATSU_QI_AUTO_CHARGE
     if (len == 7 && !memcmp(buf, "limit:", 6)) {
         uint8_t value = ((const uint8_t *)buf)[6];

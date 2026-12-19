@@ -21,8 +21,21 @@ struct k_spinlock {
 typedef int k_spinlock_key_t;
 static struct device dev = {1};
 static struct {
-    uint32_t OUTCLR, OUT, IN, PIN_CNF[16];
+    uint32_t OUTCLR, OUT, IN, PIN_CNF[16], LATCH;
 } port, port0;
+#ifdef CONFIG_HATSU_QI_WAKE
+static struct {
+    uint32_t GPREGRET2, RESETREAS;
+} mock_power;
+#define NRF_POWER (&mock_power)
+#define POWER_RESETREAS_OFF_Msk (1u << 16)
+#define GPIO_PIN_CNF_SENSE_Low 3
+#define GPIO_PIN_CNF_SENSE_Pos 16
+#define CONFIG_ZMK_IDLE_SLEEP_TIMEOUT 3600000
+static int powered_off;
+static void sys_poweroff(void) { powered_off++; }
+static void sys_put_le32(uint32_t value, uint8_t *dest) { memcpy(dest, &value, 4); }
+#endif
 #define NRF_P0 (&port0)
 static int activity;
 #define ZMK_ACTIVITY_IDLE 1
@@ -186,8 +199,9 @@ static void step(int ms) {
     port.IN = port.PIN_CNF[PIN] == PULL_UP ? BIT(PIN) : 0;
     poll_charge(NULL);
     if (port.PIN_CNF[PIN] == SINK_LOW) {
-        assert(armed && (qi_selected() ? !usb && !port0.IN && activity != ZMK_ACTIVITY_SLEEP
-                                       : usb && !suspended));
+        assert(armed &&
+               (qi_selected() ? !usb && !(port0.IN & BIT(5)) && activity != ZMK_ACTIVITY_SLEEP
+                              : usb && !suspended));
         assert(regs[1] == ENABLE && regs[3] == 0 && regs[5] == 0x9f);
         assert(now - last_kick < 40000);
         assert(regs[2] == (live.mode == PROBING ? CHECK : FAST));
@@ -196,6 +210,13 @@ static void step(int ms) {
 #define CMD(s) write_control(NULL, NULL, s, sizeof(s) - 1, 0, 0)
 static void reset(void) {
     port0.IN = activity = 0;
+#ifdef CONFIG_HATSU_QI_WAKE
+    mock_power.RESETREAS = mock_power.GPREGRET2 = port0.LATCH = wake_accepted = 0;
+    capture_wake();
+#ifdef CONFIG_HATSU_QI_WAKE_TEST
+    test_until = 0;
+#endif
+#endif
 #ifdef CONFIG_HATSU_QI_AUTO_CHARGE
     qi_awake_until = 0;
 #endif
@@ -650,6 +671,113 @@ static void test_limit(void) {
 static bool zmk_usb_is_powered(void) { return usb; }
 #include "src/hatsu_qi_activity.h"
 
+#ifdef CONFIG_HATSU_QI_WAKE
+static void test_sleep_arm(void) {
+    reset();
+    assert(CMD("sleep-test") < 0);
+    unplug();
+    port0.IN = BIT(QI_IRQ_PIN);
+    assert(can_arm_wake());
+#ifdef CONFIG_HATSU_QI_WAKE_TEST
+    assert(CMD("sleep-test") == 10 && CMD("sleep-test") < 0);
+    assert(CONFIG_ZMK_IDLE_SLEEP_TIMEOUT == 30000);
+    step(90000);
+    assert(CONFIG_ZMK_IDLE_SLEEP_TIMEOUT == 3600000);
+#else
+    assert(CMD("sleep-test") < 0);
+#endif
+    port0.IN = 0;
+    hatsu_qi_prepare_sleep();
+    assert(!mock_power.GPREGRET2 && !port0.PIN_CNF[4]);
+    port0.IN = BIT(4);
+    mock_power.GPREGRET2 = 9;
+    hatsu_qi_prepare_sleep();
+    assert(mock_power.GPREGRET2 == 9 && !port0.PIN_CNF[4]);
+    mock_power.GPREGRET2 = 0;
+    now += 1600;
+    assert(!can_arm_wake());
+    step(0);
+    activity = ZMK_ACTIVITY_SLEEP;
+    sys_poweroff();
+    assert(powered_off && mock_power.GPREGRET2 == QI_SLEEP_MARK);
+    assert(port0.PIN_CNF[4] == 0x30000 && port.PIN_CNF[PIN] == PULL_UP);
+}
+
+static void test_wake_sources(void) {
+    for (int i = 0; i < 13; i++) {
+        reset();
+        transition(NO_USB);
+        usb = false;
+        port0.IN = BIT(4);
+        mock_power.GPREGRET2 = QI_SLEEP_MARK;
+        mock_power.RESETREAS = POWER_RESETREAS_OFF_Msk;
+        port0.LATCH = BIT(4);
+        switch (i) {
+        case 0:
+            mock_power.GPREGRET2 = 0;
+            break;
+        case 1:
+            mock_power.RESETREAS = 0;
+            break;
+        case 2:
+            mock_power.RESETREAS |= BIT(2);
+            break;
+        case 3:
+            port0.LATCH = BIT(2);
+            break;
+        case 4:
+            usb = true;
+            break;
+        case 5:
+            port0.IN |= BIT(5);
+            break;
+        case 6:
+            regs[10] = 0xc0;
+            break;
+        case 7:
+            mock_mv = 3099;
+            break;
+        case 8:
+            mock_mv = 4108;
+            break;
+        case 9:
+            now = 5000;
+            break;
+        case 10:
+            read_error = true;
+            break;
+        case 11:
+            port0.IN = 0;
+            break;
+        case 12:
+            break;
+        }
+        capture_wake();
+        assert(!mock_power.GPREGRET2);
+        step(0);
+        assert(!wake_pending && !armed);
+        if (i != 12) {
+            assert(!wake_accepted && !session_active);
+            continue;
+        }
+        uint8_t report[10];
+        hatsu_qi_wake_report(report);
+        assert(report[0] == 'W' && (report[1] & 15) == 15);
+        assert(live.mode == SETTLING && qi_selected() && !fault_reads);
+        step(2000);
+        assert(live.mode == PROBING && armed && fault_reads == 2);
+        step(1000);
+        assert(live.mode == VERIFYING && !armed);
+        for (int j = 0; j < 110; j++)
+            step(500);
+        assert(live.mode == READY && !armed);
+        step(500);
+        assert(live.mode == CHARGING && armed);
+        unplug();
+    }
+}
+#endif
+
 static void test_idle_power(void) {
     reset();
     assert(zmk_usb_is_powered() && !hatsu_qi_keep_awake());
@@ -668,7 +796,14 @@ static void test_idle_power(void) {
     assert(read_control(NULL, NULL, response, auto_qi ? 22 : 21, 0) == (auto_qi ? 22 : 21) &&
            response[20] == 0xbc);
     unplug();
+#ifdef CONFIG_HATSU_QI_WAKE
+    step(1000);
+    step(1000);
+    step(1000);
+    assert(live.mode == ARMED);
+#else
     step(2500);
+#endif
     assert(!zmk_usb_is_powered() && !armed);
     qi_start();
     now += 2500; /* A stuck workqueue cannot defer sleep forever. */
@@ -696,6 +831,10 @@ int main(void) {
         test_qi();
 #endif
 #ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+#ifdef CONFIG_HATSU_QI_WAKE
+        test_sleep_arm();
+        test_wake_sources();
+#endif
         test_qi_removal();
         test_idle_power();
         test_limit();
