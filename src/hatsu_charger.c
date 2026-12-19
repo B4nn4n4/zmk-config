@@ -18,6 +18,10 @@
 #include <zephyr/bluetooth/conn.h>
 #include <zephyr/sys/atomic.h>
 #include <zmk/workqueue.h>
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+#include "hatsu_charge_limit.h"
+BUILD_ASSERT(IS_ENABLED(CONFIG_ZMK_BATTERY_REPORTING_FETCH_MODE_LITHIUM_VOLTAGE));
+#endif
 #if defined(CONFIG_HATSU_QI_TEST) || defined(CONFIG_HATSU_QI_AUTO_CHARGE)
 #define HATSU_HAS_QI
 #include <zmk/activity.h>
@@ -84,10 +88,29 @@ BUILD_ASSERT(sizeof(struct status) == 20);
 
 static struct status live, published;
 static struct k_spinlock lock;
-static atomic_t request, expired, charging, session_active;
+static atomic_t request, expired, charging, display, session_active;
 static int64_t entered, next_kick;
+static bool reached_high, limit_stopped;
 
+enum hatsu_charge_display hatsu_charge_display_get(void) { return atomic_get(&display); }
 bool hatsu_charge_active(void) { return atomic_get(&charging) != 0; }
+
+/* Match ZMK's lithium_ion_mv_to_pct. Its battery timer stops at idle, but
+ * the controller samples the same CW2015 voltage on every powered tick. */
+static uint8_t charge_percent(uint16_t mv) {
+    if (mv <= 3450)
+        return 0;
+    if (mv >= 4200)
+        return 100;
+    return mv * 2 / 15 - 459;
+}
+
+uint8_t hatsu_charge_percent(void) {
+    k_spinlock_key_t key = k_spin_lock(&lock);
+    uint16_t mv = published.valid ? sys_get_le16(published.mv) : 0;
+    k_spin_unlock(&lock, key);
+    return charge_percent(mv);
+}
 
 static void pin_off(void) { NRF_P1->PIN_CNF[PIN] = PULL_UP; }
 static bool pin_high(void) { return (NRF_P1->IN & BIT(PIN)) != 0; }
@@ -206,6 +229,10 @@ static enum reason health(void) {
 
 static void transition(enum mode mode) {
     live.mode = mode;
+    if (mode == NO_USB || mode == LOCKED || mode == ARMED) {
+        reached_high = false;
+        limit_stopped = false;
+    }
     if (mode == NO_USB || mode == DONE || mode == LOCKED || mode == STOPPING)
         atomic_set(&session_active, 0);
     entered = k_uptime_get();
@@ -332,11 +359,20 @@ static void arm_on_battery(void) {
  * missing USB configuration alone could also be a wall charger or suspend. */
 static void check_receiver(void) {
     uint8_t power;
-    if (live.mode == ARMED && wireless_only() && read_reg(10, &power) && (power & BIT(7)) &&
-        sample() && live.high && !PHASE(live.status) && wireless_only() &&
-        (live.status & 0xe6) == 0x44 && (live.power & 0xc4) == 0x80) {
+    if ((live.mode == ARMED || (auto_qi && live.mode == NO_USB)) && device_is_ready(bus) &&
+        wireless_only() && read_reg(10, &power) && (power & BIT(7)) && sample() && live.high &&
+        !PHASE(live.status) && wireless_only() && (live.status & 0xe6) == 0x44 &&
+        (live.power & 0xc4) == 0x80) {
+        /* A high cell cannot arm a new charge. Still show green when placed
+         * on Qi, without allowing this path to start or resume charging. */
+        if (live.mode == NO_USB &&
+            (sys_get_le16(live.mv) < RECHARGE_MV || sys_get_le16(live.mv) > 4250))
+            return;
         atomic_set(&qi_session, 1);
-        transition(QI_PRESENT);
+        if (live.mode == ARMED)
+            transition(QI_PRESENT);
+        else
+            stop_session();
         return;
     }
 
@@ -422,6 +458,19 @@ static void tick(void) {
         return;
     }
     const int phase = PHASE(live.status);
+    uint16_t mv = sys_get_le16(live.mv);
+    if (mv <= 4250 && charge_percent(mv) >= 80)
+        reached_high = true;
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+    /* Stop before the probe too. A drop in terminal voltage after stopping
+     * must never toggle charging back on during this connection. */
+    if ((live.mode == ARMED || live.mode == QI_PRESENT || atomic_get(&session_active)) &&
+        hatsu_limit_enabled() && charge_percent(mv) >= 80 && health() == OK) {
+        stop_session();
+        limit_stopped = live.mode == STOPPING;
+        return;
+    }
+#endif
     if (live.mode == NO_USB || live.mode == ARMED || live.mode == QI_PRESENT) {
         if (live.mode == QI_PRESENT) {
             enum reason error = health();
@@ -540,6 +589,21 @@ K_WORK_DELAYABLE_DEFINE(controller, poll_charge);
 static int64_t published_at;
 static bool updating;
 
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+/* The activity workqueue must never touch I2C or wait for the charger
+ * workqueue. A short grace period lets the indicator clear on removal.
+ * If polling stalls, normal sleep resumes without another callback. */
+static int64_t qi_awake_until;
+static bool published_limit_stop;
+
+bool hatsu_qi_keep_awake(void) {
+    k_spinlock_key_t key = k_spin_lock(&lock);
+    int64_t until = qi_awake_until;
+    k_spin_unlock(&lock, key);
+    return k_uptime_get() < until;
+}
+#endif
+
 static void poll_charge(struct k_work *work) {
     k_spinlock_key_t key = k_spin_lock(&lock);
     updating = true;
@@ -552,11 +616,29 @@ static void poll_charge(struct k_work *work) {
     updating = false;
     published = live;
     published_at = now;
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+    published_limit_stop = limit_stopped;
+    /* Include the probe and its 55 s off check. Charging phase alone would
+     * let the MCU power down during verification. */
+    if (qi_selected() && live.valid && (live.power & BIT(7)) && (live.status & BIT(2)) &&
+        (atomic_get(&session_active) || live.mode == STOPPING || reached_high)) {
+        qi_awake_until = now + 2500;
+    }
+#endif
     k_spin_unlock(&lock, key);
 
     bool active = live.valid && (vbus() || qi_selected()) &&
                   (PHASE(live.status) == 1 || PHASE(live.status) == 2);
-    if (atomic_set(&charging, active) != active) {
+    enum hatsu_charge_display state = HATSU_ON_BATTERY;
+    if (vbus() || qi_selected()) {
+        state = HATSU_POWERED;
+        if (live.valid && reached_high)
+            state = HATSU_CHARGE_GREEN;
+        else if (active || (auto_qi && qi_selected() && atomic_get(&session_active)))
+            state = HATSU_CHARGE_PULSE;
+    }
+    bool phase_changed = atomic_set(&charging, active) != active;
+    if (atomic_set(&display, state) != (int)state || phase_changed) {
         raise_hatsu_charge_changed((struct hatsu_charge_changed){.active = active});
     }
     int delay = live.mode == PROBING                          ? 250
@@ -569,15 +651,28 @@ static ssize_t read_control(struct bt_conn *conn, const struct bt_gatt_attr *att
                             uint16_t len, uint16_t offset) {
     k_spinlock_key_t key = k_spin_lock(&lock);
     struct status snapshot = published;
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+    bool capped = published_limit_stop;
+#endif
     int64_t age = k_uptime_get() - published_at;
     k_spin_unlock(&lock, key);
     if (age >= 2500)
         return BT_GATT_ERR(BT_ATT_ERR_UNLIKELY);
 #ifdef HATSU_HAS_QI
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+    uint8_t response[sizeof(snapshot) + 2];
+#else
     uint8_t response[sizeof(snapshot) + 1];
+#endif
     memcpy(response, &snapshot, sizeof(snapshot));
     response[sizeof(snapshot)] =
         vbus() | (cable_pin() << 1) | (qi_selected() << 2) | (auto_qi << 3);
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+    response[sizeof(snapshot)] |= BIT(7) | (hatsu_qi_keep_awake() << 4) |
+                                  ((zmk_activity_get_state() == ZMK_ACTIVITY_IDLE) << 5) |
+                                  ((hatsu_charge_display_get() == HATSU_CHARGE_GREEN) << 6);
+    response[sizeof(snapshot) + 1] = hatsu_limit_status() | (capped << 6);
+#endif
     return bt_gatt_attr_read(conn, attr, buf, len, offset, response, sizeof(response));
 #else
     return bt_gatt_attr_read(conn, attr, buf, len, offset, &snapshot, sizeof(snapshot));
@@ -615,6 +710,14 @@ static ssize_t write_control(struct bt_conn *conn, const struct bt_gatt_attr *at
         request_stop();
         return len;
     }
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+    if (len == 7 && !memcmp(buf, "limit:", 6)) {
+        uint8_t value = ((const uint8_t *)buf)[6];
+        if (value > LIMIT_OFF || !hatsu_limit_request(value))
+            return BT_GATT_ERR(BT_ATT_ERR_WRITE_NOT_PERMITTED);
+        return len;
+    }
+#endif
     enum command cmd = NONE;
     enum mode required = IDLE;
 #ifdef CONFIG_HATSU_QI_TEST

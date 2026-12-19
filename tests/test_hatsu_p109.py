@@ -41,15 +41,29 @@ class HatsuPulseTest(unittest.TestCase):
         self.compile_and_run("hatsu_charger", "hatsu_charge_control",
                              "-DCONFIG_HATSU_USB_AUTO_CHARGE=1", "-DCONFIG_HATSU_QI_AUTO_CHARGE=1")
 
+    def test_limit_default_on(self):
+        self.compile_and_run("hatsu_charger", "hatsu_charge_control",
+                             "-DCONFIG_HATSU_USB_AUTO_CHARGE=1", "-DCONFIG_HATSU_QI_AUTO_CHARGE=1",
+                             "-DCONFIG_HATSU_CHARGE_LIMIT_80=1")
+
+    def test_indicator(self):
+        self.compile_and_run("battery_indicator", "hatsu_indicator", "-DCONFIG_HATSU_USB_CHARGER=1")
+        self.compile_and_run("battery_indicator", "hatsu_indicator")
+
     def compile_and_run(self, module, harness, *flags):
         with tempfile.TemporaryDirectory() as tmp:
             src = (ROOT / f"src/{module}.c").read_text()
-            for header in re.findall(r'#include <((?:zephyr|hal|zmk)/[^>]+)>', src):
+            if module == "hatsu_charger":
+                src += (ROOT / "src/hatsu_charge_limit.c").read_text()
+            for header in re.findall(r'#include <((?:zephyr|hal|zmk|drivers)/[^>]+)>', src):
+                if header == "zmk/hatsu_charger.h":
+                    header = "zmk/event_manager.h"
                 path = Path(tmp) / header
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.touch()
             binary = Path(tmp) / harness
             subprocess.run(["gcc", *flags, "-std=c11", "-Wall", "-Werror", "-Wno-unused-function",
-                            "-I", tmp, "-I", ROOT, ROOT / f"tests/{harness}.c", "-o", binary],
+                            "-I", tmp, "-I", ROOT, "-I", ROOT / "include",
+                            ROOT / f"tests/{harness}.c", "-o", binary],
                            check=True)
             subprocess.run([binary], check=True)
