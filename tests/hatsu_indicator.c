@@ -20,14 +20,14 @@
 #define CONFIG_ZMK_BATTERY_INDICATOR_HIGH_THRESHOLD 80
 #define CONFIG_ZMK_BATTERY_INDICATOR_LOW_THRESHOLD 20
 #define CONFIG_ZMK_BATTERY_INDICATOR_DURATION 5
-#define ZMK_KEYMAP_LAYERS_LEN 7
+#define ZMK_KEYMAP_LAYERS_LEN 6
 #define DT_HAS_CHOSEN(x) 1
 #define DT_CHOSEN(x) x
 #define DT_PROP(node, prop) node
 #define DT_PROP_BY_IDX(...) 1
 #define DT_PROP_LEN(...) 12
 #define zmk_battery_indicator_map {0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2}
-#define zmk_layer_colors {0, 1, 2, 3, 255, 5, 6}
+#define zmk_layer_colors {0, 1, 2, 255, 4, 5}
 #define LISTIFY(...) 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11
 #define BUILD_ASSERT(x, msg) _Static_assert(x, msg)
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
@@ -66,7 +66,7 @@ static uint8_t pwm[12];
 #define k_timer_start(...) (timer_on = true)
 #define k_timer_stop(...) (timer_on = false)
 #define k_uptime_get() now
-#define zmk_keymap_layer_active(i) (layer && (i) == 4)
+#define zmk_keymap_layer_active(i) (layer && (i) == 3)
 static uint8_t zmk_battery_state_of_charge(void) { return soc; }
 #define as_zmk_activity_state_changed(e) (e)
 #define as_zmk_layer_state_changed(e) NULL

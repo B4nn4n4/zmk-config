@@ -32,7 +32,7 @@ class HostToolsTest(unittest.TestCase):
         self.mock("busctl", """
 case "$4" in
     /) printf '%s' "$OBJECTS" ;;
-    /hatsu/bls) echo '{"data":[[0,32,0]]}' ;;
+    /hatsu/bls) printf '{"data":[[0,%s,0]]}' "$HATSU_STATE" ;;
     /zen/bls) echo '{"data":[[0,64,0]]}' ;;
     *) exit 1 ;;
 esac
@@ -52,11 +52,22 @@ esac
             return json.loads(subprocess.check_output(
                 [ROOT / "host/waybar-zmk-charging.sh", filter_name], env=self.env, timeout=5))
 
+        self.env["HATSU_STATE"] = "32"
         self.assertEqual(read("")["tooltip"], "Hatsu: charging")
         objects = dict(reversed(objects.items()))
         self.assertEqual(read("")["tooltip"], "Hatsu: charging")
         self.assertEqual(read("ZEN")["tooltip"], names["/zen"] + ": on battery")
         self.assertEqual(read("missing")["class"], "absent")
+        self.env["HATSU_STATE"] = "115"  # USB connected, discharging inactive
+        self.assertEqual(read("")["tooltip"], names["/zen"] + ": on battery")
+        self.assertEqual(read("hatsu")["text"], "")
+        self.env["ZMK_SHOW_IDLE"] = "1"
+        powered = read("hatsu")
+        self.assertEqual(powered["tooltip"], "Hatsu: plugged in, not charging")
+        self.assertEqual(powered["class"], "plugged")
+        self.assertTrue(powered["text"])
+        self.env["HATSU_STATE"] = "81"  # USB disconnected, discharging active
+        self.assertEqual(read("hatsu")["class"], "discharging")
 
     def test_installer_checks_image_before_openocd_from_another_directory(self):
         self.mock("openocd", 'echo "$PWD $*"')

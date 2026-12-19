@@ -7,13 +7,12 @@
 #include "telemetry/split_battery.dtsi"
 
 /* Unified layers — shared across boards where possible */
-#define BASE_COLEMAK 0
-#define BASE_QWERTY 1
-#define LOWER 2
-#define RAISE 3
-#define SYSTEM 4
-#define GAMING 5
-#define FUSION 6
+#define BASE_QWERTY 0
+#define LOWER 1
+#define RAISE 2
+#define SYSTEM 3
+#define GAMING 4
+#define FUSION 5
 
 /* Alpha row origins for the shared combo include (3x12, outer columns skipped) */
 #define UML_ROW1 1
@@ -50,11 +49,6 @@
             key-positions = <0 1>;
             bindings = <&kp ESC>;
         };
-        combo_base_flip {
-            timeout-ms = <50>;
-            key-positions = <1 10>;
-            bindings = <&tog BASE_QWERTY>;
-        };
         combo_bootload {
             timeout-ms = <50>;
             key-positions = <44 47>;
@@ -72,22 +66,8 @@
     keymap {
         compatible = "zmk,keymap";
 
-        /* 0: Colemak (plain) base — default; flip to QWERTY via chord or &to on SYSTEM */
+        /* 0: QWERTY base */
         layer_0 {
-            label = "colemak";
-            bindings = <
-                &kp ESC   &kp CM_R1L1  &kp CM_R1L2  &kp CM_R1L3  &kp CM_R1L4  &kp CM_R1L5  &kp CM_R1R1  &kp CM_R1R2  &kp CM_R1R3  &kp CM_R1R4  &kp CM_R1R5 &none
-                &none  &bhm LSHIFT CM_R2L1  &bhm LALT CM_R2L2  &bhm LGUI CM_R2L3  &bhm LCTRL CM_R2L4  &kp CM_R2L5  &kp CM_R2R1  &bhm LCTRL CM_R2R2  &bhm LGUI CM_R2R3  &bhm LALT CM_R2R4  &bhm LSHIFT CM_R2R5 &none
-                &kp BSLH  &kp CM_R3L1  &kp CM_R3L2  &kp CM_R3L3  &kp CM_R3L4  &kp CM_R3L5  &kp CM_R3R1  &kp CM_R3R2  &kp CM_R3R3  &kp CM_R3R4  &kp CM_R3R5 &none
-                                &none &none                                    &kp LBKT &kp RBKT
-                                &lt LOWER SPACE &none                          &lt RAISE BSPC &lt SYSTEM ENTER
-                                &none &none                                    &none &none
-                                &mo SYSTEM &mo RAISE                            &none &mo SYSTEM
-            >;
-        };
-
-        /* 1: QWERTY base — toggle via chord (Q+P) or &to BASE_QWERTY on SYSTEM */
-        layer_1 {
             label = "qwerty";
             bindings = <
                 &kp ESC   &kp QW_R1L1  &kp QW_R1L2  &kp QW_R1L3  &kp QW_R1L4  &kp QW_R1L5  &kp QW_R1R1  &kp QW_R1R2  &kp QW_R1R3  &kp QW_R1R4  &kp QW_R1R5 &none
@@ -100,8 +80,8 @@
             >;
         };
 
-        /* 2: LOWER / NUM — shared F-keys + numbers */
-        layer_2 {
+        /* 1: LOWER / NUM — shared F-keys + numbers */
+        layer_1 {
             label = "num";
             bindings = <
                 &kp F11 &kp F7  &kp F5  &kp F3  &kp F1  &kp F9  &kp F10  &kp F2  &kp F4  &kp F6  &kp F8 &kp F12
@@ -114,8 +94,8 @@
             >;
         };
 
-        /* 3: RAISE / NAV+FUNCTION — unified across boards */
-        layer_3 {
+        /* 2: RAISE / NAV+FUNCTION — unified across boards */
+        layer_2 {
             label = "raise";
             bindings = <
                 &none &kp ESC &kp HOME &kp UP &kp END &none &bootl &tog GAMING &tog FUSION &none &kp DEL &none
@@ -128,11 +108,11 @@
             >;
         };
 
-        layer_4 {
+        layer_3 {
             label = "system";
             bindings = <
                 &bl BL_TOG &bat &sys_reset &bootl &bt BT_CLR &studio_unlock       &trans &bt BT_CLR &bootl &sys_reset &bat &bl BL_TOG
-                &bt BT_NXT &to BASE_QWERTY &to BASE_COLEMAK &trans &trans &trans &trans &trans &trans &trans &trans &trans
+                &bt BT_NXT &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
                 &bt BT_PRV &trans &trans &trans &trans &trans               &trans &trans &trans &trans &trans &trans
                                &trans &trans                                    &trans &trans
                                &trans &trans                                    &trans &trans
@@ -141,7 +121,7 @@
             >;
         };
 
-        layer_5 {
+        layer_4 {
             label = "gaming";
             bindings = <
                 &none &kp ESC &kp Q &kp W &kp E &kp R            &kp Y &kp U &kp I &kp O &kp P &none
@@ -150,18 +130,18 @@
                                 &trans &trans                            &trans &trans
                                 &trans &trans                            &trans &trans
                                 &trans &trans                            &trans &trans
-                                &trans &trans                            &to 0 &trans
+                                &trans &trans                            &to BASE_QWERTY &trans
             >;
         };
 
-        layer_6 {
+        layer_5 {
             label = "fusion";
             bindings = <
                 &none &kp Q &kp W &kp E &kp R &kp T            &kp Y &kp U &kp I &kp O &kp P &none
                 &none  &bhm LSHIFT A  &bhm LALT S  &bhm LGUI D  &bhm LCTRL F  &kp G      &kp H  &bhm LCTRL J  &bhm LGUI K  &bhm LALT L  &bhm LSHIFT SEMICOLON &none
                 &none  &kp Z  &kp X  &kp C  &kp V  &kp B          &kp N  &kp M  &kp COMMA  &kp DOT  &kp FSLH &none
                                 &none &none                                    &kp LBKT &kp RBKT
-                                &lt LOWER SPACE &to BASE_COLEMAK                          &lt RAISE BSPC &lt SYSTEM ENTER
+                                &lt LOWER SPACE &to BASE_QWERTY                          &lt RAISE BSPC &lt SYSTEM ENTER
                                 &none &none                                    &none &none
                                 &mo SYSTEM &mo RAISE                            &none &mo SYSTEM
             >;
@@ -174,7 +154,7 @@
 
     layer_colors: layer_colors {
         compatible = "zmk,layer-colors";
-        /* 0:colemak none 1:qwerty white 2:num cyan 3:raise orange 4:system blue 5:gaming mint 6:fusion magenta */
-        colors = <0x000000 0xFFFFFF 0x00FFFF 0xFF8000 0x0000FF 0x00FF88 0xFF00FF>;
+        /* 0:qwerty none 1:num cyan 2:raise orange 3:system blue 4:gaming mint 5:fusion magenta */
+        colors = <0x000000 0x00FFFF 0xFF8000 0x0000FF 0x00FF88 0xFF00FF>;
     };
 };

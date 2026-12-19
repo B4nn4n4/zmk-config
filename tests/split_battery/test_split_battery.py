@@ -16,6 +16,8 @@ HEADERS = (
     "zephyr/init.h",
     "zephyr/input/input.h",
     "zephyr/kernel.h",
+    "zephyr/settings/settings.h",
+    "zephyr/sys/atomic.h",
     "zephyr/sys/util.h",
     "zmk/event_manager.h",
     "zmk/workqueue.h",
@@ -94,6 +96,7 @@ uint8_t zmk_battery_state_of_charge(void);
 }
 VARIANTS = {
     "central": {"CONFIG_ZMK_SPLIT_ROLE_CENTRAL": 1},
+    "central-hatsu": {"CONFIG_ZMK_SPLIT_ROLE_CENTRAL": 1, "CONFIG_HATSU_QI_AUTO_CHARGE": 1},
     "peripheral-radio-usb-off": {
         "CONFIG_ZMK_SPLIT_ROLE_CENTRAL": 0,
         "CONFIG_ZMK_USB": 0,
@@ -208,6 +211,9 @@ class SplitBatteryTests(unittest.TestCase):
 
     def test_central_handshake_retries_until_matching_echo_not_queue_acceptance(self):
         self.run_case("central", "handshake")
+
+    def test_hatsu_syncs_last_saved_limit_after_write_failure_but_skips_invalid_load(self):
+        self.run_case("central-hatsu", "limit-sync")
 
     def test_central_nonce_zero_repetition_and_wrap_never_reuse_prior_nonce(self):
         self.run_case("central", "nonce-generation")
