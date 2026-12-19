@@ -229,8 +229,8 @@ Disconnect USB, let the board run on battery, then reconnect.
 After USB enumeration the controller waits two seconds, performs the
 one-second 60 mA probe and the 55-second stop check, then starts charging
 at the limits below. No Bluetooth connection or start command is needed.
-`host/hatsu-voltage.sh --control` reports progress. Only `--stop` is
-accepted as a write. A stop, USB suspend/reset or normal completion leaves
+`host/hatsu-voltage.sh --control` reports progress. Use `--stop` to end
+the session. A stop, USB suspend/reset or normal completion leaves
 charging off until a fresh battery-to-USB transition. A fault locks out
 further starts even after replugging. Disconnect power and investigate.
 The six-hour session limit can stop charging before this pack is full.
@@ -277,15 +277,65 @@ The controller runs the same two-second settling delay, 60 mA probe,
 55-second stop check and 300 mA charge profile as USB. Bluetooth is optional.
 Use `host/hatsu-voltage.sh --control` to check `Qi-auto=1` (enabled),
 `Qi-source=1` (selected) and the phase. Bit 3 of the extra status byte
-selects automatic operation. Only `--stop` is accepted as a write.
+selects automatic operation. The encrypted control accepts `--stop` and
+charge limit settings. Neither can start a session.
 
-Lifting the board, connecting USB or entering deep sleep stops the session.
-The normal one-hour idle sleep timeout still applies on Qi. After a stop,
+Lifting the board or connecting USB stops the Qi session. While valid Qi
+power is present, the automatic left build defers inactivity poweroff during
+the probe, stop check, charge and solid green indication. Normal idle and
+Studio locking still run. The controller renews the sleep guard on each
+healthy poll. The guard expires within 2.5 seconds of the last qualifying
+sample. The battery sleep timeout remains one hour from the last activity,
+so removing the board after an hour of idle can put it to sleep promptly.
+Wake it on battery before putting it back. The six-hour charge limit and
+the emergency gate release on sleep are unchanged. After a stop,
 completion or wake on the pad, lift the board and let it run on battery
 for about five seconds before replacing it. The controller checks four
 consecutive battery samples after receiver loss to reject brief dropouts.
 Keep the board under observation. Remove it immediately if it heats up,
 swells or smells unusual. A `locked` state requires investigation off power.
+
+Run `host/hatsu-voltage.sh --control` over Bluetooth. Bit 7 in the source
+byte indicates that bits 4–6 report `Qi-awake`, `idle` and `green80`.
+The first flag is the Qi sleep guard. It can be set while the keyboard is idle.
+
+### Left RGB charging indicator
+
+On the automatic left build, the green bar pulses throughout the Qi startup
+check and charging, including idle. On USB it pulses during active charging.
+Even at 0% one LED pulses. At 80% all four turn solid green for the rest
+of that connection. Charging can continue while green. Check the charger
+phase or BLE charging flag for actual charging activity.
+The battery key and layer colors still take priority while typing. On battery,
+the existing red and green thresholds apply while active and idle stays dark.
+
+### Optional 80% limit for Hatsu Left
+
+The standard Studio build defaults to charging past 80%. Set
+`CONFIG_HATSU_CHARGE_LIMIT_80=y` in the standard left build's CMake
+arguments to opt in at build time. For a runtime override, use encrypted
+Bluetooth with the paired left half. The setting persists across reboots.
+
+```sh
+host/hatsu-voltage.sh --limit-80 on
+host/hatsu-voltage.sh --limit-80 off
+host/hatsu-voltage.sh --limit-80 default
+host/hatsu-voltage.sh --control
+```
+
+Choose one setting. `default` restores the firmware policy. `--control`
+shows the effective `limit80`, saved `policy`, build `default`, pending
+write, storage error and whether this session stopped at the limit (`capped`).
+The controller applies a change after the flash write succeeds. A limit
+stop applies to both USB and Qi and requires a fresh battery-to-power
+transition to charge again, even if the limit is then disabled.
+
+The indicator and cutoff use fresh CW2015 voltage samples with
+[ZMK's lithium voltage estimate](https://github.com/zmkfirmware/zmk/blob/main/app/src/battery.c).
+The first reading at 80% is 4.043 V. Charging can raise the terminal voltage,
+so the rested percentage can be much lower. The host can also show an older
+reading because ZMK pauses its battery timer at idle. This optional cutoff
+does not replace charger safety limits or measure true cell capacity.
 
 ### Supervised left Qi test
 

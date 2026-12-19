@@ -25,6 +25,7 @@ static struct {
 } port, port0;
 #define NRF_P0 (&port0)
 static int activity;
+#define ZMK_ACTIVITY_IDLE 1
 #define ZMK_ACTIVITY_SLEEP 2
 #define zmk_activity_get_state() activity
 static bool usb, armed, suspended, stuck, no_charge, read_error;
@@ -47,7 +48,7 @@ static uint8_t regs[12];
     (*(v) = (struct sensor_value){mock_mv / 1000, (mock_mv % 1000) * 1000}, 0)
 #define k_spin_lock(l) ((l)->taken = 1)
 #define k_spin_unlock(l, k) ((l)->taken -= k)
-#define k_uptime_get() now
+static int64_t k_uptime_get(void) { return now; }
 #define irq_lock() 0
 #define irq_unlock(key) ((void)(key))
 #define K_WORK_DEFINE(name, fn)
@@ -98,9 +99,7 @@ static ssize_t bt_gatt_attr_read(struct bt_conn *c, const struct bt_gatt_attr *a
         void (*disconnected)(struct bt_conn *, uint8_t);                                           \
     } name
 typedef int zmk_event_t;
-struct hatsu_charge_changed {
-    bool active;
-};
+#define ZMK_EVENT_DECLARE(x)
 #define raise_hatsu_charge_changed(x) ((void)(x))
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #define sys_get_le16(b) ((b)[0] + 256 * (b)[1])
@@ -119,6 +118,29 @@ static bool atomic_cas(atomic_t *v, int old, int n) {
 }
 static int i2c_reg_read_byte(const struct device *, uint16_t, uint8_t, uint8_t *);
 static int i2c_reg_write_byte(const struct device *, uint16_t, uint8_t, uint8_t);
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+#define CONFIG_ZMK_BATTERY_REPORTING_FETCH_MODE_LITHIUM_VOLTAGE 1
+#define CONFIG_SETTINGS 1
+#ifndef CONFIG_HATSU_CHARGE_LIMIT_80
+#define CONFIG_HATSU_CHARGE_LIMIT_80 0
+#endif
+#define SETTINGS_STATIC_HANDLER_DEFINE(...)
+typedef int (*settings_read_cb)(void *, void *, size_t);
+static uint8_t flash_policy;
+static int save_error, queue_error;
+#define k_work_submit(work) queue_error
+static int settings_save_one(const char *name, const void *value, size_t len) {
+    assert(!strcmp(name, "hatsu/limit80") && len == 1);
+    if (!save_error)
+        memcpy(&flash_policy, value, len);
+    return save_error;
+}
+static int read_policy(void *arg, void *data, size_t len) {
+    memcpy(data, &flash_policy, len);
+    return len;
+}
+#include "src/hatsu_charge_limit.c"
+#endif
 #include "src/hatsu_charger.c"
 
 static int i2c_reg_read_byte(const struct device *d, uint16_t addr, uint8_t reg, uint8_t *v) {
@@ -157,7 +179,8 @@ static void step(int ms) {
     port.IN = port.PIN_CNF[PIN] == PULL_UP ? BIT(PIN) : 0;
     poll_charge(NULL);
     if (port.PIN_CNF[PIN] == SINK_LOW) {
-        assert(armed && (qi_selected() ? !usb && !port0.IN && !activity : usb && !suspended));
+        assert(armed && (qi_selected() ? !usb && !port0.IN && activity != ZMK_ACTIVITY_SLEEP
+                                       : usb && !suspended));
         assert(regs[1] == ENABLE && regs[3] == 0 && regs[5] == 0x9f);
         assert(now - last_kick < 40000);
         assert(regs[2] == (live.mode == PROBING ? CHECK : FAST));
@@ -166,6 +189,9 @@ static void step(int ms) {
 #define CMD(s) write_control(NULL, NULL, s, sizeof(s) - 1, 0, 0)
 static void reset(void) {
     port0.IN = activity = 0;
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+    qi_awake_until = 0;
+#endif
 #ifdef HATSU_HAS_QI
     qi_session = 0;
     battery_samples_needed = 0;
@@ -173,7 +199,8 @@ static void reset(void) {
     usb = true;
     suspended = armed = stuck = no_charge = read_error = false;
     now = deadline = fault_reads = writes = fail_write = expired = request = session_active =
-        charging = entered = next_kick = 0;
+        charging = display = entered = next_kick = 0;
+    reached_high = limit_stopped = false;
     live = published = (struct status){0};
     mock_mv = 3261;
     memcpy(regs,
@@ -348,9 +375,9 @@ static void pad(void) {
     assert(live.mode == (auto_qi ? SETTLING : QI_PRESENT) && qi_selected() && !armed);
     if (!auto_qi)
         step(60000);
-    uint8_t response[21];
-    assert(read_control(NULL, NULL, response, sizeof(response), 0) == 21);
-    assert(response[20] == (auto_qi ? 12 : 4));
+    uint8_t response[22];
+    assert(read_control(NULL, NULL, response, auto_qi ? 22 : 21, 0) == (auto_qi ? 22 : 21));
+    assert(response[20] == (auto_qi ? 0x9c : 4));
     assert(!armed && CMD("verify") < 0 && CMD("charge") < 0);
     if (auto_qi)
         assert(CMD("qi-test") < 0);
@@ -365,6 +392,10 @@ static void qi_start(void) {
     assert(live.mode == PROBING && armed);
     step(1000);
     assert(live.mode == VERIFYING && !armed);
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+    assert(hatsu_qi_keep_awake());
+    assert(hatsu_charge_display_get() == HATSU_CHARGE_PULSE);
+#endif
     for (int i = 0; i < 110; i++)
         step(500);
     assert(live.mode == READY && !armed);
@@ -389,6 +420,11 @@ static void test_qi(void) {
     assert(fault_reads == reads);
     step(56000);
     assert(live.mode == DONE && CMD("qi-test") < 0 && !hatsu_charge_active());
+    assert(hatsu_charge_display_get() == HATSU_POWERED);
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+    step(2500);
+    assert(!hatsu_qi_keep_awake());
+#endif
     unplug();
     if (auto_qi) {
         assert(live.mode == NO_USB && !armed);
@@ -453,17 +489,129 @@ static void test_qi(void) {
         step(500);
         assert(!armed && live.mode == LOCKED && live.reason == TIMEOUT);
         qi_start();
+        mock_mv = 4120;
         regs[8] = 0x5d;
         step(500);
         assert(!armed && live.mode == STOPPING);
+        assert(hatsu_charge_display_get() == HATSU_CHARGE_GREEN);
+        regs[8] = 0x45;
+        step(56000);
+        assert(live.mode == DONE && hatsu_charge_display_get() == HATSU_CHARGE_GREEN);
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+        assert(hatsu_qi_keep_awake());
+#endif
+        unplug();
+        assert(hatsu_charge_display_get() == HATSU_ON_BATTERY);
     }
 }
 #endif
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+static void test_limit(void) {
+    reset();
+    assert(hatsu_limit_enabled() == firmware_default);
+    assert(CMD("limit:\x03") < 0 && CMD("limit:") < 0);
+    assert(CMD("limit:\x01") == 7 && CMD("limit:\x02") < 0);
+    assert(hatsu_limit_status() & BIT(4));
+    save_limit(NULL);
+    assert(hatsu_limit_enabled() && !(hatsu_limit_status() & BIT(4)));
+    saved = LIMIT_DEFAULT;
+    assert(load_limit("limit80", 1, read_policy, NULL) == 0 && saved == LIMIT_ON);
+    save_error = -1;
+    assert(CMD("limit:\x02") == 7);
+    save_limit(NULL);
+    assert(hatsu_limit_enabled() && (hatsu_limit_status() & BIT(5)));
+    save_error = 0;
+    queue_error = -1;
+    assert(CMD("limit:\x02") < 0 && !pending);
+    queue_error = 0;
+    assert(charge_percent(4042) == 79 && charge_percent(4043) == 80);
+    for (int use_qi = 0; use_qi <= 1; use_qi++) {
+        reset();
+        if (use_qi)
+            qi_start();
+        else
+            auto_start();
+        mock_mv = 4042;
+        step(500);
+        assert(armed && hatsu_charge_display_get() == HATSU_CHARGE_PULSE);
+        mock_mv = 4043;
+        step(500);
+        assert(!armed && live.mode == STOPPING && regs[1] == INHIBIT && limit_stopped);
+        mock_mv = 3880;
+        step(56000);
+        assert(live.mode == DONE && hatsu_charge_display_get() == HATSU_CHARGE_GREEN);
+        assert(!hatsu_charge_active());
+        uint8_t response[22];
+        assert(read_control(NULL, NULL, response, sizeof(response), 0) == 22);
+        assert(response[21] & BIT(6));
+        unplug();
+        assert(!limit_stopped && hatsu_charge_display_get() == HATSU_ON_BATTERY);
+    }
+    reset();
+    unplug();
+    mock_mv = 4050;
+    plug();
+    assert(!armed && live.mode == STOPPING && !fault_reads);
+    assert(CMD("limit:\x02") == 7);
+    save_limit(NULL);
+    step(56000);
+    assert(!armed && live.mode == DONE && !hatsu_limit_enabled());
+    qi_start();
+    mock_mv = 4050;
+    step(500);
+    assert(armed && hatsu_charge_active() && hatsu_charge_display_get() == HATSU_CHARGE_GREEN);
+    assert(CMD("limit:\x00") == 7);
+    save_limit(NULL);
+    assert(hatsu_limit_enabled() == firmware_default && flash_policy == LIMIT_DEFAULT);
+    reset();
+    mock_mv = 4130;
+    unplug();
+    regs[8] = 0x44;
+    regs[10] = 0x80;
+    step(1000);
+    assert(!armed && hatsu_charge_display_get() == HATSU_CHARGE_GREEN);
+}
+
+static bool zmk_usb_is_powered(void) { return usb; }
+#include "src/hatsu_qi_activity.h"
+
+static void test_idle_power(void) {
+    reset();
+    assert(zmk_usb_is_powered() && !hatsu_qi_keep_awake());
+    unplug();
+    assert(!zmk_usb_is_powered());
+    qi_start();
+    activity = ZMK_ACTIVITY_IDLE;
+    usb_event(NULL);
+    int reads = fault_reads;
+    for (int i = 0; i < 7205; i++) {
+        step(500);
+        assert(zmk_usb_is_powered() && !usb && live.mode == CHARGING && armed);
+    }
+    assert(fault_reads == reads);
+    uint8_t response[22];
+    assert(read_control(NULL, NULL, response, auto_qi ? 22 : 21, 0) == (auto_qi ? 22 : 21) &&
+           response[20] == 0xbc);
+    unplug();
+    step(2500);
+    assert(!zmk_usb_is_powered() && !armed);
+    qi_start();
+    now += 2500; /* A stuck workqueue cannot defer sleep forever. */
+    assert(!zmk_usb_is_powered());
+    step(0);
+    assert(!armed && live.mode == LOCKED && !zmk_usb_is_powered());
+}
+#endif
+
 int main(void) {
     if (automatic) {
         test_auto();
 #ifdef HATSU_HAS_QI
         test_qi();
+#endif
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+        test_idle_power();
+        test_limit();
 #endif
         return 0;
     }

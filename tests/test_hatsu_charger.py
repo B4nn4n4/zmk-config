@@ -77,10 +77,25 @@ esac
         self.assertIn("qi-present", result.stdout)
         self.assertIn("VBUS=0 P0.05=0 Qi-source=1 Qi-auto=0", result.stdout)
         self.assertIn("Qi-source=1 Qi-auto=1", self.read(frame + [12], "--control").stdout)
+        self.assertNotIn("Qi-awake", self.read(frame + [12], "--control").stdout)
+        self.assertIn("Qi-awake=1 idle=1", self.read(frame + [0xbc], "--control").stdout)
         self.assertNotIn("Qi-source", self.read(frame, "--control").stdout)
-        self.assertNotEqual(self.read(frame + [4, 0], "--control").returncode, 0)
+        self.assertNotEqual(self.read(frame + [4, 0, 0], "--control").returncode, 0)
         self.assertIn("WriteValue aya{sv} 7 113 105 45 116 101 115 116",
                       self.read([], "--qi-test").stdout)
+
+    def test_limit_policy(self):
+        frame = [7, 0, 1] + [0] * 17 + [0xfc]
+        self.assertIn("green80=1 limit80=1 policy=on default=0 pending=0 save-error=0 capped=1",
+                      self.read(frame + [0x43], "--control").stdout)
+        for policy, value, flags in [("default", 0, 0), ("on", 1, 3), ("off", 2, 4)]:
+            result = self.read(frame + [flags], "--limit-80", policy)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f"WriteValue aya{{sv}} 7 108 105 109 105 116 58 {value} ", result.stdout)
+            self.assertIn(f"Saved 80% limit policy: {policy}", result.stdout)
+        self.assertNotEqual(self.read(frame + [35], "--limit-80", "on").returncode, 0)
+        self.assertNotEqual(self.read(frame + [0], "--limit-80", "on").returncode, 0)
+        self.assertNotEqual(self.read(frame + [0], "--limit-80", "typo").returncode, 0)
 
     def test_pulse_status(self):
         data = [2, 69, 69, 85, 85, 69, 128, 20, 0, 129, 2, 1, 189, 12, 190, 12, 189, 12, 8, 7]

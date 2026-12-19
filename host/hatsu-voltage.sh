@@ -8,7 +8,15 @@ case "$#:${1-}" in
     1:--faults) uuid=4399354c-c656-4491-aa48-6ab6b8f9de77 ;;
     1:--p109) uuid=82a1058f-3ac8-4dcb-b50b-0a84fdfbd159 ;;
     1:--control|1:--verify-stop|1:--charge|1:--stop|1:--qi-test) uuid=122b16e4-2904-40d1-973e-ab0d508967fd ;;
-    *) echo "Usage: $0 [--charger|--faults|--p109|--control|--verify-stop|--charge|--stop|--qi-test]" >&2; exit 2 ;;
+    2:--limit-80)
+        uuid=122b16e4-2904-40d1-973e-ab0d508967fd
+        case "$2" in
+            default) policy=0 ;;
+            on) policy=1 ;;
+            off) policy=2 ;;
+            *) echo "Use --limit-80 on, off or default" >&2; exit 2 ;;
+        esac ;;
+    *) echo "Usage: $0 [--charger|--faults|--p109|--control|--verify-stop|--charge|--stop|--qi-test|--limit-80 on|off|default]" >&2; exit 2 ;;
 esac
 path=$(busctl --system --json=short call org.bluez / \
     org.freedesktop.DBus.ObjectManager GetManagedObjects |
@@ -26,7 +34,7 @@ read_bytes() {
     busctl --system --json=short call org.bluez "$path" \
         org.bluez.GattCharacteristic1 ReadValue 'a{sv}' 0 |
         jq -er --argjson count "$1" --argjson alt "${2:-$1}" '.data[0] |
-            if type == "array" and (length == $count or length == $alt) and
+            if type == "array" and (length >= $count and length <= $alt) and
             all(.[]; type == "number" and . >= 0 and . <= 255 and . == floor)
             then join(" ") else error("Invalid Hatsu diagnostic response") end'
 }
@@ -47,6 +55,27 @@ if (( $# == 0 )); then
     exit 0
 fi
 
+# Save once, then poll only for the result of the asynchronous flash write.
+if [[ $1 == --limit-80 ]]; then
+    busctl --system call org.bluez "$path" org.bluez.GattCharacteristic1 \
+        WriteValue 'aya{sv}' 7 108 105 109 105 116 58 "$policy" 1 type s request
+    for _ in {1..15}; do
+        bytes=$(read_bytes 22)
+        flags=${bytes##* }
+        if (( !(flags & 16) )); then
+            if (( flags & 32 || (flags >> 1 & 3) != policy )); then
+                echo "Could not verify the saved charging policy" >&2
+                exit 1
+            fi
+            printf 'Saved 80%% limit policy: %s (effective=%d)\n' "$2" "$((flags & 1))"
+            exit 0
+        fi
+        sleep 0.2
+    done
+    echo "Save still pending. Check --control." >&2
+    exit 1
+fi
+
 # Reads never request a state change. Do not retry writes.
 case "$1" in
     --verify-stop) command_bytes=(6 118 101 114 105 102 121) ;;
@@ -54,9 +83,9 @@ case "$1" in
     --qi-test) command_bytes=(7 113 105 45 116 101 115 116) ;;
     --stop) command_bytes=(4 115 116 111 112) ;;
     --control)
-        bytes=$(read_bytes 20 21)
+        bytes=$(read_bytes 20 22)
         read -r mode reason high status power cfg input current preterm target timer history fault \
-            probe lo hi s0 s1 kicks valid source <<< "$bytes"
+            probe lo hi s0 s1 kicks valid source flags <<< "$bytes"
         states=(no-usb idle probing verifying ready charging stopping 'done' locked armed settling replug qi-present)
         reasons=(ok io pin power cell fault config phase timeout stalled)
         printf '%s %ds reason=%s P1.09=%d valid=%d' "${states[mode]:-unknown}" \
@@ -69,6 +98,16 @@ case "$1" in
         if [[ -n $source ]]; then
             printf ' VBUS=%d P0.05=%d Qi-source=%d Qi-auto=%d' "$((source & 1))" \
                 "$((source >> 1 & 1))" "$((source >> 2 & 1))" "$((source >> 3 & 1))"
+            if (( source & 128 )); then
+                printf ' Qi-awake=%d idle=%d green80=%d' "$((source >> 4 & 1))" \
+                    "$((source >> 5 & 1))" "$((source >> 6 & 1))"
+            fi
+        fi
+        if [[ -n $flags ]]; then
+            policies=(default on off invalid)
+            printf ' limit80=%d policy=%s default=%d pending=%d save-error=%d capped=%d' \
+                "$((flags & 1))" "${policies[(flags >> 1) & 3]}" "$((flags >> 3 & 1))" \
+                "$((flags >> 4 & 1))" "$((flags >> 5 & 1))" "$((flags >> 6 & 1))"
         fi
         printf ' REG09 capture=%02X/%02X probe=%02X watchdog=%d\n' \
             "$history" "$fault" "$probe" "$kicks"
