@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* Left Hatsu, SGM41511, configured USB host or detected Qi input. The pin must never float:
+/* Hatsu, SGM41511, configured USB host or detected Qi input. The pin must never float:
  * on this board with P1.09 disconnected the charger restarted at watchdog expiry.
  * Keep a weak pull-up on the line and sink it only under a short renewable timer.
  */
@@ -28,7 +28,16 @@ BUILD_ASSERT(IS_ENABLED(CONFIG_ZMK_BATTERY_REPORTING_FETCH_MODE_LITHIUM_VOLTAGE)
 #include <zmk/events/activity_state_changed.h>
 #endif
 
+#ifdef CONFIG_BOARD_HATSU_RIGHT_NRF52840_ZMK
+/* The peripheral has Zephyr USB and ZMK's USB status callback, but no
+ * keyboard HID endpoint or host-facing charger service. */
+BUILD_ASSERT(IS_ENABLED(CONFIG_USB_DEVICE_STACK));
+BUILD_ASSERT(IS_ENABLED(CONFIG_HATSU_USB_AUTO_CHARGE));
+BUILD_ASSERT(IS_ENABLED(CONFIG_HATSU_QI_AUTO_CHARGE));
+BUILD_ASSERT(!IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL));
+#else
 BUILD_ASSERT(IS_ENABLED(CONFIG_BOARD_HATSU_LEFT_NRF52840_ZMK));
+#endif
 BUILD_ASSERT(CONFIG_USB_MAX_POWER == 250); /* USB 2.0 bMaxPower units are 2 mA. */
 BUILD_ASSERT(CONFIG_ZMK_LOW_PRIORITY_THREAD_STACK_SIZE >= 2048);
 ZMK_EVENT_IMPL(hatsu_charge_changed);
@@ -800,6 +809,7 @@ static void poll_charge(struct k_work *work) {
     k_work_schedule_for_queue(zmk_workqueue_lowprio_work_q(), &controller, K_MSEC(delay));
 }
 
+#ifndef CONFIG_BOARD_HATSU_RIGHT_NRF52840_ZMK
 static ssize_t read_control(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
                             uint16_t len, uint16_t offset) {
     k_spinlock_key_t key = k_spin_lock(&lock);
@@ -832,17 +842,21 @@ static ssize_t read_control(struct bt_conn *conn, const struct bt_gatt_attr *att
 #endif
 }
 
+#endif
+
 static void request_stop(void) {
     atomic_set(&request, STOP);
     pin_off();
 }
 
+#ifndef CONFIG_BOARD_HATSU_RIGHT_NRF52840_ZMK
 /* Only the manual modes depend on a Bluetooth supervisor. */
 static void disconnected(struct bt_conn *conn, uint8_t reason) {
     if ((!automatic || (qi_selected() && !auto_qi)) && atomic_get(&session_active))
         request_stop();
 }
 BT_CONN_CB_DEFINE(charger_connections) = {.disconnected = disconnected};
+#endif
 
 static int usb_event(const zmk_event_t *event) {
     if (atomic_get(&session_active) && !source_ready())
@@ -855,6 +869,7 @@ ZMK_SUBSCRIPTION(hatsu_usb_gate, zmk_usb_conn_state_changed);
 ZMK_SUBSCRIPTION(hatsu_usb_gate, zmk_activity_state_changed);
 #endif
 
+#ifndef CONFIG_BOARD_HATSU_RIGHT_NRF52840_ZMK
 static ssize_t write_control(struct bt_conn *conn, const struct bt_gatt_attr *attr, const void *buf,
                              uint16_t len, uint16_t offset, uint8_t flags) {
     if (offset || flags)
@@ -916,6 +931,7 @@ BT_GATT_SERVICE_DEFINE(zzz_hatsu_charge, BT_GATT_PRIMARY_SERVICE(SERVICE_UUID),
                                               BT_GATT_PERM_READ_ENCRYPT |
                                                   BT_GATT_PERM_WRITE_ENCRYPT,
                                               read_control, write_control, NULL));
+#endif
 
 static int controller_init(void) {
     k_work_schedule_for_queue(zmk_workqueue_lowprio_work_q(), &controller, K_NO_WAIT);
