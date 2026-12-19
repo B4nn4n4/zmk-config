@@ -1,6 +1,6 @@
 # zmk-config (unified)
 
-Unified ZMK config for **3 keyboards × 2 base layouts** — Hatsu / Corneish Zen v2 / Tractyl (nice_nano + tracktyl shields). Targets **upstream ZMK main** (Zephyr 4.1) with shared QWERTY/Colemak.
+Hatsu, Corneish Zen v2 and Tractyl (nice_nano + tracktyl shields) share a single **QWERTY** base layout. This config targets **upstream ZMK main** (Zephyr 4.1).
 
 ## Boards
 
@@ -12,19 +12,19 @@ Unified ZMK config for **3 keyboards × 2 base layouts** — Hatsu / Corneish Ze
 
 ## Shared layouts
 
-- `config/layouts/alphas.h` — QWERTY vs Colemak (plain) per-row macros (`QW_R*`, `CM_R*`). Geometries differ so only letters are shared, not full `bindings` vectors.
+- `config/layouts/alphas.h` — shared QWERTY letter macros (`QW_R*`). Each board positions the keys for its own geometry.
 - `config/behaviors/homerow.dtsi` — shared 200 ms balanced hold-taps for home row modifiers.
 - `config/combos/umlauts.dtsi` — ä/ö/ü/ß combos for all three boards, parameterized by three `UML_ROW*` origin macros each keymap defines (so positions are computed, not hand-listed per board).
 - `config/west.yml` — `zmk@main` + `zmk-pmw3610-driver@main` for Tractyl trackball.
 
-Base layers (default Colemak, runtime toggle, not separate UF2s):
-- All boards share `0 BASE_COLEMAK` (plain `Q W F P G / A R S T D`), `1 BASE_QWERTY`, `2 LOWER/NUM`, `3 RAISE/NAV` and `4 SYSTEM`.
-- Hatsu and Zen have `5 GAMING` and `6 FUSION`. On FUSION, tap A for A or hold for Shift. The spare thumb positions (Hatsu 50 and Zen 37) are unbound on both bases and FUSION.
-- Tractyl has `5 MOUSE`, `6 GAMING` and `7 FUSION`. On FUSION, tap A for A or hold for middle click.
-- Toggle layouts with the outer letter pair (Q + ; on Colemak, Q + P on QWERTY). The two SYSTEM selectors jump directly to Colemak or QWERTY. Reboot returns to Colemak. Hatsu shows white on QWERTY and has no layer color on Colemak.
-- On Zen, hold thumb 41 for SYSTEM on either base.
-- To return to Colemak from FUSION, press thumb 41 on Hatsu or Zen. GAMING uses thumb 50 on Hatsu and 40 on Zen. On Tractyl, chord Space + Enter within 50 ms to exit either mode.
-- Hatsu Studio starts locked. Hold SYSTEM and press position 5 (left innermost top key, G on Colemak or T on QWERTY) to unlock. If Studio has saved an older keymap, restore the firmware bindings from a trusted configuration before relying on the new keys.
+### Layers
+
+- All boards boot into `0 BASE_QWERTY` and share `1 LOWER/NUM`, `2 RAISE/NAV` and `3 SYSTEM`. Hatsu leaves the base layer dark so battery and charging indications remain visible.
+- Hatsu and Zen have `4 GAMING` and `5 FUSION`. On FUSION, tap A for A or hold for Shift. The spare thumb positions (Hatsu 50 and Zen 37) are unbound on QWERTY and FUSION.
+- Tractyl has `4 MOUSE`, `5 GAMING` and `6 FUSION`. On FUSION, tap A for A or hold for middle click.
+- On Zen, hold thumb 41 for SYSTEM on QWERTY.
+- To return to QWERTY from FUSION, press thumb 41 on Hatsu or Zen. GAMING uses thumb 50 on Hatsu and 40 on Zen. On Tractyl, chord Space + Enter within 50 ms to exit either mode.
+- Hatsu Studio starts locked. Hold SYSTEM and press position 5 (left innermost top key, T on QWERTY) to unlock. If Studio has saved an older keymap, restore the firmware bindings from a trusted configuration before relying on the new keys.
 
 All boards keep F-keys and numbers on NUM, arrows and media keys on NAV, and Bluetooth controls on SYSTEM.
 
@@ -32,9 +32,7 @@ All boards keep F-keys and numbers on NUM, arrows and media keys on NAV, and Blu
 
 `X` is the anchor, the other key is the vowel: **X+A = ä, X+O = ö, X+U = ü, X+Z = ß** (`Z` for the "sz" transliteration — QWERTY's `S` shares the ring finger with `X` and can't be chorded). Hold either shift for Ä/Ö/Ü.
 
-Requires the host layout **US, international with AltGr dead keys** — the combos emit `RA(Q)/RA(P)/RA(Y)/RA(S)`, not Unicode. `ö` and `ü` are forked per base layer since those vowels move between Colemak and QWERTY; `ä` and `ß` share positions and are single combos. Active on both bases plus `FUSION`, never on `GAMING`. Needs `CONFIG_ZMK_COMBO_MAX_COMBOS_PER_KEY=8` (six combos share `X`; ZMK's default cap is 5, counted at compile time regardless of layer scoping).
-
-On Colemak, `O` is the right homerow shift — hold the shift a beat before chording, or `right-shift + X` fires `ö` instead of capital `X`.
+Set the host layout to **US, international with AltGr dead keys**. The four combos send `RA(Q)/RA(P)/RA(Y)/RA(S)` on QWERTY and FUSION only.
 
 ### Trackball scrolling (Tractyl)
 
@@ -51,66 +49,57 @@ Hold **LOWER** for vertical, **RAISE** for horizontal. Reachable three ways: the
 <!-- KEYMAP-OVERVIEW-START -->
 
 ### Hatsu · 52 keys
-Source: `config/hatsu_left.keymap (symlinked as hatsu_right.keymap) · 52 keys (pos 0–51) · 7 layers · 10 combos`
+Source: `config/hatsu_left.keymap (symlinked as hatsu_right.keymap) · 52 keys (pos 0–51) · 6 layers · 7 combos`
 
 **Combos (Hatsu · 52 keys)** — 50 ms timeout unless noted
 
 | Name | Keys (pos) | Output | Note |
 |---|---|---|---|
 | `combo_esc` | 0 + 1 | `ESC` | top-left two keys |
-| `combo_base_flip` | 1 + 10 | `&tog BASE_QWERTY (flip-flop)` | Q + ; — toggles Colemak ↔ QWERTY |
-| `combo_bootload` | 44 + 47 | `&bootl (UF2)` | hidden thumb chord (both ∅ on base layers) |
-| `combo_sysreset` | 45 + 46 | `&sys_reset` | hidden thumb chord (both ∅ on base layers) |
-| `combo_ae` | 26 + 13 | `ä — &kp RA(Q)` | X + A · both bases · **40 ms** ("ax" is a real bigram) |
-| `combo_ss` | 26 + 25 | `ß — &kp RA(S)` | X + Z · both bases · Z not S ("sz"); QWERTY S shares the ring finger with X |
-| `combo_oe_cm` | 26 + 22 | `ö — &kp RA(P)` | X + O · Colemak only |
-| `combo_ue_cm` | 26 + 8 | `ü — &kp RA(Y)` | X + U · Colemak only |
+| `combo_bootload` | 44 + 47 | `&bootl (UF2)` | hidden thumb chord (both ∅ on QWERTY) |
+| `combo_sysreset` | 45 + 46 | `&sys_reset` | hidden thumb chord (both ∅ on QWERTY) |
+| `combo_ae` | 26 + 13 | `ä — &kp RA(Q)` | X + A · QWERTY + FUSION · **40 ms** ("ax" is a real bigram) |
+| `combo_ss` | 26 + 25 | `ß — &kp RA(S)` | X + Z · QWERTY + FUSION · Z not S ("sz"); QWERTY S shares the ring finger with X |
 | `combo_oe_qw` | 26 + 9 | `ö — &kp RA(P)` | X + O · QWERTY + FUSION |
 | `combo_ue_qw` | 26 + 7 | `ü — &kp RA(Y)` | X + U · QWERTY + FUSION |
 
 ![Layer overview — Hatsu · 52 keys](docs/keymap-hatsu.svg)
 
 ### Corneish Zen · 42 keys
-Source: `config/corneish_zen.keymap · 42 keys (pos 0–41: 3×12 + 6 thumbs) · 7 layers · 10 combos`
+Source: `config/corneish_zen.keymap · 42 keys (pos 0–41: 3×12 + 6 thumbs) · 6 layers · 7 combos`
 
 **Combos (Corneish Zen · 42 keys)** — 50 ms timeout unless noted
 
 | Name | Keys (pos) | Output | Note |
 |---|---|---|---|
 | `combo_esc` | 1 + 2 | `ESC` | Q + W |
-| `combo_base_flip` | 1 + 10 | `&tog BASE_QWERTY (flip-flop)` | Q + ; — toggles Colemak ↔ QWERTY |
 | `combo_bootload` | 0 + 11 | `&bootloader` | outer top-row ∅ pair |
 | `combo_sysreset` | 12 + 23 | `&sys_reset` | outer homerow ∅ pair |
-| `combo_ae` | 26 + 13 | `ä — &kp RA(Q)` | X + A · both bases · **40 ms** ("ax" is a real bigram) |
-| `combo_ss` | 26 + 25 | `ß — &kp RA(S)` | X + Z · both bases · Z not S ("sz"); QWERTY S shares the ring finger with X |
-| `combo_oe_cm` | 26 + 22 | `ö — &kp RA(P)` | X + O · Colemak only |
-| `combo_ue_cm` | 26 + 8 | `ü — &kp RA(Y)` | X + U · Colemak only |
+| `combo_ae` | 26 + 13 | `ä — &kp RA(Q)` | X + A · QWERTY + FUSION · **40 ms** ("ax" is a real bigram) |
+| `combo_ss` | 26 + 25 | `ß — &kp RA(S)` | X + Z · QWERTY + FUSION · Z not S ("sz"); QWERTY S shares the ring finger with X |
 | `combo_oe_qw` | 26 + 9 | `ö — &kp RA(P)` | X + O · QWERTY + FUSION |
 | `combo_ue_qw` | 26 + 7 | `ü — &kp RA(Y)` | X + U · QWERTY + FUSION |
 
 ![Layer overview — Corneish Zen · 42 keys](docs/keymap-zen.svg)
 
 ### Tractyl · 33 keys
-Source: `config/tracktyl.keymap + shields/tracktyl/tracktyl.dtsi transform (3×10 + 3 thumbs) · 33 keys (pos 0–32) · 8 layers · 13 combos`
+Source: `config/tracktyl.keymap + shields/tracktyl/tracktyl.dtsi transform (3×10 + 3 thumbs) · 33 keys (pos 0–32) · 7 layers · 10 combos`
 
 **Combos (Tractyl · 33 keys)** — 50 ms timeout unless noted
 
-Only the exit chord runs on GAMING. Bootloader, reset and base flip run on the two bases only.
-Escape also runs on FUSION. Both middle-click chords run on the bases, MOUSE and FUSION.
+Only the exit chord runs on GAMING. Bootloader and reset chords run only on QWERTY.
+Escape also runs on FUSION. Both middle-click chords run on QWERTY, MOUSE and FUSION.
 
 | Name | Keys (pos) | Output | Note |
 |---|---|---|---|
 | `combo_esc` | 0 + 1 | `ESC` | Q + W |
-| `combo_middleclick` | 12 + 13 | `&mlt 2 MCLK (tap MCLK / hold LOWER)` | **scroll combo** — holding it puts the trackball in vertical scroll |
-| `combo_middlepress` | 16 + 17 | `&mkp MCLK` | N+E position pair |
+| `combo_middleclick` | 12 + 13 | `&mlt LOWER MCLK (tap MCLK / hold LOWER)` | **scroll combo** — holding it puts the trackball in vertical scroll |
+| `combo_middlepress` | 16 + 17 | `&mkp MCLK` | J + K |
 | `combo_bootload` | 0 + 30 | `&bootloader` | Q + LOWER/Space thumb |
 | `combo_sysreset` | 0 + 24 | `&sys_reset` | Q + B |
-| `combo_base_flip` | 0 + 9 | `&tog BASE_QWERTY (flip-flop)` | Q + ; — toggles Colemak ↔ QWERTY |
-| `combo_exit_mode` | 30 + 32 | `&to BASE_COLEMAK` | Space + Enter on GAMING or FUSION |
-| `combo_ae` | 21 + 10 | `ä — &kp RA(Q)` | X + A · both bases · **40 ms** ("ax" is a real bigram) |
-| `combo_ss` | 21 + 20 | `ß — &kp RA(S)` | X + Z · both bases · Z not S ("sz"); QWERTY S shares the ring finger with X |
-| `combo_oe_cm` | 21 + 19 | `ö — &kp RA(P)` | X + O · Colemak only |
-| `combo_ue_cm` | 21 + 7 | `ü — &kp RA(Y)` | X + U · Colemak only |
+| `combo_exit_mode` | 30 + 32 | `&to BASE_QWERTY` | Space + Enter on GAMING or FUSION |
+| `combo_ae` | 21 + 10 | `ä — &kp RA(Q)` | X + A · QWERTY + FUSION · **40 ms** ("ax" is a real bigram) |
+| `combo_ss` | 21 + 20 | `ß — &kp RA(S)` | X + Z · QWERTY + FUSION · Z not S ("sz"); QWERTY S shares the ring finger with X |
 | `combo_oe_qw` | 21 + 8 | `ö — &kp RA(P)` | X + O · QWERTY + FUSION |
 | `combo_ue_qw` | 21 + 6 | `ü — &kp RA(Y)` | X + U · QWERTY + FUSION |
 
@@ -685,6 +674,6 @@ Tractyl: [badjeff pmw3610](https://github.com/badjeff).
 
 ## Flashing
 
-- Hatsu: hold **SYSTEM** and press top-row position **3** (left, Colemak F / QWERTY E) or **8** (right, Colemak U / QWERTY I). Copy the matching UF2 to `AM_HATSU`. `settings_reset` UF2 wipes bonds if pairing is stuck.
+- Hatsu: hold **SYSTEM** and press top-row position **3** (left, E) or **8** (right, I). Copy the matching UF2 to `AM_HATSU`. `settings_reset` UF2 wipes bonds if pairing is stuck.
 - Zen/Tractyl: double-tap reset → copy UF2 (see upstream docs).
 - If `CI` fails: `gh run view <id> --log-failed | grep -i error`.
