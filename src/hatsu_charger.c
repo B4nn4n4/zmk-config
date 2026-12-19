@@ -363,8 +363,8 @@ static void check_receiver(void) {
         wireless_only() && read_reg(10, &power) && (power & BIT(7)) && sample() && live.high &&
         !PHASE(live.status) && wireless_only() && (live.status & 0xe6) == 0x44 &&
         (live.power & 0xc4) == 0x80) {
-        /* A high cell cannot arm a new charge. Still show green when placed
-         * on Qi, without allowing this path to start or resume charging. */
+        /* A high cell cannot arm a new charge. Still apply the selected
+         * indicator policy without allowing this path to resume charging. */
         if (live.mode == NO_USB &&
             (sys_get_le16(live.mv) < RECHARGE_MV || sys_get_le16(live.mv) > 4250))
             return;
@@ -610,6 +610,12 @@ static void poll_charge(struct k_work *work) {
     k_spin_unlock(&lock, key);
     tick();
     live.high = pin_high();
+    bool dark = limit_stopped;
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+    /* Also cover an already full cell that never armed a charge. Keep a
+     * limit stop dark even after the terminal voltage settles below 80%. */
+    dark |= reached_high && hatsu_limit_enabled() && !atomic_get(&session_active);
+#endif
     int64_t now = k_uptime_get();
     sys_put_le16(MIN((now - entered) / 1000, 65535), live.seconds);
     key = k_spin_lock(&lock);
@@ -618,10 +624,10 @@ static void poll_charge(struct k_work *work) {
     published_at = now;
 #ifdef CONFIG_HATSU_QI_AUTO_CHARGE
     published_limit_stop = limit_stopped;
-    /* Include the probe and its 55 s off check. Charging phase alone would
-     * let the MCU power down during verification. */
+    /* Finish the 55 s off check even at the limit. Once verified, only
+     * the unlimited solid green indication still needs a wake guard. */
     if (qi_selected() && live.valid && (live.power & BIT(7)) && (live.status & BIT(2)) &&
-        (atomic_get(&session_active) || live.mode == STOPPING || reached_high)) {
+        (atomic_get(&session_active) || live.mode == STOPPING || (reached_high && !dark))) {
         qi_awake_until = now + 2500;
     }
 #endif
@@ -631,11 +637,12 @@ static void poll_charge(struct k_work *work) {
                   (PHASE(live.status) == 1 || PHASE(live.status) == 2);
     enum hatsu_charge_display state = HATSU_ON_BATTERY;
     if (vbus() || qi_selected()) {
-        state = HATSU_POWERED;
-        if (live.valid && reached_high)
+        if (!dark && live.valid && reached_high)
             state = HATSU_CHARGE_GREEN;
-        else if (active || (auto_qi && qi_selected() && atomic_get(&session_active)))
+        else if (!dark && (active || (auto_qi && qi_selected() && atomic_get(&session_active))))
             state = HATSU_CHARGE_PULSE;
+        else
+            state = HATSU_POWERED;
     }
     bool phase_changed = atomic_set(&charging, active) != active;
     if (atomic_set(&display, state) != (int)state || phase_changed) {
