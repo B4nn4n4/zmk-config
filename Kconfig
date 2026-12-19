@@ -145,6 +145,15 @@ config ZMK_INPUT_SPLIT_MAX_TRACKED_KEYS
 
 endif
 
+config ZMK_BLE_SPLIT_BATTERY_REPORTING
+    bool "Expose split peripheral battery telemetry over BLE GATT"
+    depends on ZMK_BLE && ZMK_SPLIT_BATTERY_TELEMETRY && ZMK_SPLIT_ROLE_CENTRAL
+    help
+      Exposes the split peripheral's cached battery availability, percentage,
+      and charging state through an encrypted read+notify BLE GATT
+      characteristic on the central half. Missing, disconnected, or stale peer
+      data reports available=0 instead of fabricating 0%/discharging.
+
 config ZMK_USB_BATTERY_REPORTING
     bool "Report keyboard battery levels and charge states over USB HID"
     depends on ZMK_USB && ZMK_BATTERY_REPORTING
