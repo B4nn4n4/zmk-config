@@ -146,8 +146,9 @@ flag):
 }
 ```
 
-Empty `text` when on battery, so the module hides itself; `ZMK_SHOW_IDLE=1` keeps it
-visible. Classes: `charging` / `discharging` / `absent`.
+The module hides when charging stops. Set `ZMK_SHOW_IDLE=1` to keep it visible.
+The `plugged` class means USB power is present and charging is inactive, as
+at the Hatsu 80% cutoff. The other classes are `charging`, `discharging` and `absent`.
 If several devices match, the first charging device wins. Otherwise the module
 shows the first readable device's battery state.
 
@@ -358,6 +359,9 @@ changes and every 30 seconds while connected. The right saves changes
 locally and keeps its last policy while disconnected. Each half uses its
 own build default when the override is cleared. The host command confirms
 the left write only. An older left cannot send the override to the right.
+If a write fails, the left continues to send its last saved policy. If it
+cannot read the saved policy at boot, it waits for a successful save before
+sending an override.
 
 ```sh
 host/hatsu-voltage.sh --limit-80 on
@@ -457,29 +461,9 @@ The 100 mA input limit applied during this experiment may change on reconnect.
 Verify a reliable stop mechanism and appropriate limits for the cell and
 power source before any further live test.
 
-Only `hatsu-left-p109-debug.uf2` includes `CONFIG_HATSU_P109_TEST`. It boots
-with P1.09 untouched. The stock R1.00.26 charger initialization drives this
-pin low. Its connection to the charger's active-low enable input is inferred.
-The test targets the observed left board configuration with USB data connected,
-Qi disconnected and an operator present. It is not a continuous charging mode.
-
-An explicit encrypted write to `82a1058f-3ac8-4dcb-b50b-0a84fdfbd159` within
-five minutes of boot requests one test. It consumes the same fault snapshot
-as `--faults`, so a prior fault capture prevents the test. The firmware checks
-the chip, power, cell voltage (3200–3500 mV), faults, pin and charger settings.
-It lowers the input limit to 100 mA and fast and precharge settings to 60 mA,
-checks readback and verifies charging is still off before pulling P1.09 low.
-An independent kernel timer releases the line after at most two seconds under
-normal interrupt operation. The worker releases it earlier on completion or error.
-Only after verifying release and the disabled phase can it restore the original
-settings. If stopping cannot be confirmed it attempts to set fast-charge current
-to zero when the reduced setting is still present. No protection is disabled.
-
-`host/hatsu-voltage.sh --p109` reads the cached result without activating the
-pin. REG08 bits 4–3 show the phase. The active field records a precharge or
-fast charge observation, or zero if none was seen. Check the sample count,
-release phase and restore flag. A phase change alone cannot establish actual
-battery current. Disconnect USB if stopping or restoration fails.
+The retired firmware and its writable Bluetooth characteristic have been
+removed. The host reader retains `--p109` for read-only inspection of a
+cached result on an older image. Do not flash that image to collect a result.
 
 ### USB battery reporting
 
@@ -692,7 +676,7 @@ with `build_matrix_path` + `config_path: config`. Artifacts keep their board-spe
 names: `hatsu-firmware`, `zen-firmware`, and `tractyl-firmware`.
 
 Run `python3 -B -m unittest discover -s tests -v` for workflow routing,
-keymaps and host tools. Use Python with PyYAML, Bash and either `sha256sum`
+charger simulations, keymaps and host tools. Use GCC, Python with PyYAML, Bash and either `sha256sum`
 or `shasum`. Install `jq` and `tclsh` to include the Waybar and OpenOCD mock
 tests. No debugger or keyboard is needed. Check workflow syntax with
 `actionlint .github/workflows/*.yml`.

@@ -73,14 +73,14 @@ const LAYER_META = {
  qwerty: {label:"QWERTY (toggle base)", desc:"Same geometry, QWERTY legends. Reboot returns to Colemak."},
  num: {label:"LOWER / NUM", desc:"F-keys row + numbers on homerow (hold-tap mods kept)."},
  raise: {label:"RAISE / NAV", desc:"Arrows/media/BT + toggles into GAMING and FUSION."},
- system: {label:"SYSTEM", desc:"BT / bootloader / sys_reset / base selectors."},
+ system: {label:"SYSTEM", desc:"Bluetooth controls and base selectors."},
  mouse: {label:"MOUSE", desc:"Trackball buttons and scroll controls."},
  gaming: {label:"GAMING", desc:"Gaming layout without home row modifiers."},
  fusion: {label:"FUSION", desc:"QWERTY with home row modifiers."},
 };
 const TRACTYL_HINTS = {
  num:" Hold for vertical scrolling.",
- raise:" Hold for horizontal scrolling, including while LOWER is held.",
+ raise:" Bootloader and reset are on this layer. Hold for horizontal scrolling, including while LOWER is held.",
  gaming:" Press Space + Enter together to return to Colemak.",
  fusion:" Tap A for A or hold for middle click. Press Space + Enter together to return to Colemak.",
 };
@@ -361,7 +361,8 @@ function render(){
     const dot=B.colors && col?'<span class="dot" style="background:'+col+'"></span>':"";
     const cmeta=B.colors?(col?' · layer color <code>'+col+'</code>':' · no layer color'):"";
     let hint=current==="tractyl" ? (TRACTYL_HINTS[lname] || "") : "";
-    if(current==="hatsu" && lname==="system") hint=" Unlock Studio with position 5.";
+    if(current!=="tractyl" && lname==="system") hint=" Bootloader and reset are on this layer.";
+    if(current==="hatsu" && lname==="system") hint+=" Unlock Studio with position 5.";
     s.innerHTML='<h2>'+dot+idx+" · "+LAYER_META[lname].label+'</h2><p class="meta">'+LAYER_META[lname].desc+hint+cmeta+'</p>';
     s.appendChild(buildKb(B.geom, arr));
     app.appendChild(s);

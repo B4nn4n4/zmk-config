@@ -223,12 +223,11 @@ static void send_session_command(uint32_t nonce, uint32_t command) {
  * after queue loss. The peer avoids writing unchanged settings to flash. */
 static void sync_charge_limit(uint32_t nonce) {
     static uint32_t last_nonce;
-    static uint8_t last_policy;
+    static enum hatsu_limit_policy last_policy;
     static int64_t next_sync;
-    uint8_t status = hatsu_limit_status();
-    if (status & (BIT(4) | BIT(5)))
+    enum hatsu_limit_policy policy;
+    if (!hatsu_limit_get_saved(&policy))
         return;
-    uint8_t policy = (status >> 1) & 3;
     int64_t now = k_uptime_get();
     if (nonce != last_nonce || policy != last_policy || now >= next_sync) {
         send_session_command(nonce, HATSU_SPLIT_LIMIT_MAGIC | policy);
