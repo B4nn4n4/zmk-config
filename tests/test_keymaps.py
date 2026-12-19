@@ -15,16 +15,38 @@ def layers(board):
 
 
 class KeymapTest(unittest.TestCase):
-    def test_selectors_and_layer_sizes(self):
-        for board, count, depth in (("hatsu_left", 52, 7), ("corneish_zen", 42, 7),
-                                    ("tracktyl", 33, 8)):
+    def test_single_qwerty_base_and_layer_order(self):
+        for board, count, selectors in (("hatsu_left", 52, (13, 14)), ("corneish_zen", 42, (2, 3)),
+                                        ("tracktyl", 33, (0, 1))):
             with self.subTest(board=board):
+                text = (CONFIG / f"{board}.keymap").read_text()
                 keys = layers(board)
-                self.assertEqual(list(map(len, keys)), [count] * depth)
-                for base in keys[:2]:
-                    self.assertTrue(any(key.startswith(("&mo SYSTEM", "&lt SYSTEM ")) for key in base))
-                self.assertIn("&to BASE_COLEMAK", keys[4])
-                self.assertIn("&to BASE_QWERTY", keys[4])
+                labels = ["qwerty", "num", "raise", "system"]
+                names = ["BASE_QWERTY", "LOWER", "RAISE", "SYSTEM"]
+                if board == "tracktyl":
+                    labels.append("mouse")
+                    names.append("MOUSE")
+                labels.extend(["gaming", "fusion"])
+                names.extend(["GAMING", "FUSION"])
+                self.assertEqual(re.findall(r'label = "([^"]+)"', text), labels)
+                self.assertEqual(list(map(len, keys)), [count] * len(labels))
+                for index, name in enumerate(names):
+                    self.assertRegex(text, rf"(?m)^#define {name} {index}$")
+                self.assertIn("&kp QW_R1L3", keys[0])
+                self.assertTrue(any(key.startswith(("&mo SYSTEM", "&lt SYSTEM ")) for key in keys[0]))
+                self.assertEqual([keys[3][pos] for pos in selectors], ["&trans", "&trans"])
+                self.assertCountEqual(re.findall(r"&tog (\w+)", text), ["GAMING", "FUSION"])
+                self.assertIn("&tog GAMING", keys[2])
+                self.assertIn("&tog FUSION", keys[2])
+
+    def test_umlauts_on_qwerty_and_fusion(self):
+        text = (CONFIG / "combos/umlauts.dtsi").read_text()
+        combos = re.findall(r"combo_\w+\s*\{([^}]+)\}", text)
+        self.assertEqual(len(combos), 4)
+        for body in combos:
+            self.assertIn("layers = <BASE_QWERTY FUSION>;", body)
+        self.assertCountEqual(re.findall(r"UML_X (UML_R\d\(\d\))>", text),
+                              ["UML_R2(0)", "UML_R3(0)", "UML_R1(8)", "UML_R1(6)"])
 
     def test_keyboard_only_boards(self):
         shared = (CONFIG / "behaviors/homerow.dtsi").read_text()
@@ -38,35 +60,36 @@ class KeymapTest(unittest.TestCase):
                 text = (CONFIG / f"{board}.keymap").read_text()
                 self.assertNotRegex(text + shared, r"(?i)mouse|pointing|&(?:mkp|mmv|msc|bmm)\b")
                 self.assertIn('#include "telemetry/split_battery.dtsi"', text)
-                self.assertIn("#define GAMING 5", text)
-                self.assertIn("#define FUSION 6", text)
                 keys = layers(board)
-                self.assertIn("&tog GAMING", keys[3])
-                self.assertIn("&tog FUSION", keys[3])
-                self.assertEqual(keys[6][13], "&bhm LSHIFT A")
-                for layer in (0, 1, 6):
+                self.assertEqual(keys[5][13], "&bhm LSHIFT A")
+                for layer in (0, 5):
                     self.assertEqual(keys[layer][thumb], "&none")
 
     def test_tractyl_keeps_pointing_bindings(self):
         text = (CONFIG / "tracktyl.keymap").read_text()
         self.assertIn("bindings = <&mkp>, <&kp>;", text.split("bmm:")[1])
+        self.assertIn("&mlt LOWER MCLK", text)
+        self.assertIn("&zip_temp_layer MOUSE 250", text)
+        for axis, layer in (("h", "RAISE"), ("v", "LOWER")):
+            self.assertRegex(text, rf"scroll_{axis} \{{\s+layers = <{layer}>;")
         keys = layers("tracktyl")
-        self.assertIn("&mkp LCLK", keys[5])
-        self.assertEqual(keys[7][10], "&bmm MCLK A")
+        self.assertIn("&mkp LCLK", keys[4])
+        self.assertEqual(keys[6][10], "&bmm MCLK A")
 
     def test_hatsu_flash_studio_and_exit_keys(self):
+        text = (CONFIG / "hatsu_left.keymap").read_text()
+        self.assertIn("colors = <0x000000 0x00FFFF 0xFF8000 0x0000FF 0x00FF88 0xFF00FF>;", text)
         keys = layers("hatsu_left")
-        self.assertEqual(keys[3][6], "&bootl")
-        self.assertEqual([keys[4][pos] for pos in (3, 5, 8)], ["&bootl", "&studio_unlock", "&bootl"])
-        self.assertEqual(keys[6][41], "&to BASE_COLEMAK")
-        self.assertEqual(keys[5][50], "&to 0")
+        self.assertEqual(keys[2][6], "&bootl")
+        self.assertEqual([keys[3][pos] for pos in (3, 5, 8)], ["&bootl", "&studio_unlock", "&bootl"])
+        self.assertEqual(keys[5][41], "&to BASE_QWERTY")
+        self.assertEqual(keys[4][50], "&to BASE_QWERTY")
 
     def test_zen_thumb_controls(self):
         keys = layers("corneish_zen")
-        for base in keys[:2]:
-            self.assertEqual(base[41], "&mo SYSTEM")
-        self.assertEqual(keys[6][41], "&to BASE_COLEMAK")
-        self.assertEqual(keys[5][40], "&to 0")
+        self.assertEqual(keys[0][41], "&mo SYSTEM")
+        self.assertEqual(keys[5][41], "&to BASE_QWERTY")
+        self.assertEqual(keys[4][40], "&to BASE_QWERTY")
 
     def test_tractyl_gaming_only_has_deliberate_exit_chord(self):
         text = (CONFIG / "tracktyl.keymap").read_text() + (CONFIG / "combos/umlauts.dtsi").read_text()
@@ -78,5 +101,5 @@ class KeymapTest(unittest.TestCase):
                 gaming.append(name)
                 self.assertIn("FUSION", scope.group(1).split())
                 self.assertIn("key-positions = <30 32>;", body)
-                self.assertIn("bindings = <&to BASE_COLEMAK>;", body)
+                self.assertIn("bindings = <&to BASE_QWERTY>;", body)
         self.assertEqual(gaming, ["combo_exit_mode"])

@@ -7,14 +7,13 @@
 #include "layouts/alphas.h"
 #include "telemetry/split_battery.dtsi"
 
-#define BASE_COLEMAK 0
-#define BASE_QWERTY 1
-#define LOWER 2
-#define RAISE 3
-#define SYSTEM 4
-#define MOUSE 5
-#define GAMING 6
-#define FUSION 7
+#define BASE_QWERTY 0
+#define LOWER 1
+#define RAISE 2
+#define SYSTEM 3
+#define MOUSE 4
+#define GAMING 5
+#define FUSION 6
 
 /* Alpha row origins for the shared combo include (3x5 split) */
 #define UML_ROW1 0
@@ -48,46 +47,40 @@
     combos {
         compatible = "zmk,combos";
         combo_esc {
-            layers = <BASE_COLEMAK BASE_QWERTY FUSION>;
+            layers = <BASE_QWERTY FUSION>;
             timeout-ms = <50>;
             key-positions = <0 1>;
             bindings = <&kp ESC>;
         };
         combo_middleclick {
-            layers = <BASE_COLEMAK BASE_QWERTY MOUSE FUSION>;
+            layers = <BASE_QWERTY MOUSE FUSION>;
             timeout-ms = <50>;
             key-positions = <12 13>;
-            bindings = <&mlt 2 MCLK>;
+            bindings = <&mlt LOWER MCLK>;
         };
         combo_middlepress {
-            layers = <BASE_COLEMAK BASE_QWERTY MOUSE FUSION>;
+            layers = <BASE_QWERTY MOUSE FUSION>;
             timeout-ms = <50>;
             key-positions = <16 17>;
             bindings = <&mkp MCLK>;
         };
         combo_bootload {
-            layers = <BASE_COLEMAK BASE_QWERTY>;
+            layers = <BASE_QWERTY>;
             timeout-ms = <50>;
             key-positions = <0 30>;
             bindings = <&bootloader>;
         };
         combo_sysreset {
-            layers = <BASE_COLEMAK BASE_QWERTY>;
+            layers = <BASE_QWERTY>;
             timeout-ms = <50>;
             key-positions = <0 24>;
             bindings = <&sys_reset>;
-        };
-        combo_base_flip {
-            layers = <BASE_COLEMAK BASE_QWERTY>;
-            timeout-ms = <50>;
-            key-positions = <0 9>;
-            bindings = <&tog BASE_QWERTY>;
         };
         combo_exit_mode {
             timeout-ms = <50>;
             key-positions = <30 32>;
             layers = <GAMING FUSION>;
-            bindings = <&to BASE_COLEMAK>;
+            bindings = <&to BASE_QWERTY>;
         };
 
 #include "combos/umlauts.dtsi"
@@ -111,7 +104,7 @@
     trackball_listener {
         compatible = "zmk,input-listener";
         device = <&trackball>;
-        input-processors = <&zip_xy_scaler 1 5>,<&zip_temp_layer 5 250>;
+        input-processors = <&zip_xy_scaler 1 5>,<&zip_temp_layer MOUSE 250>;
         /*
          * Overrides are evaluated top to bottom and the first match wins
          * (later overrides and the base processors are skipped). scroll_h is
@@ -120,11 +113,11 @@
          * a vertical scroll turns it horizontal.
          */
         scroll_h {
-            layers = <3>;
+            layers = <RAISE>;
             input-processors = <&zip_xy_scaler 1 100>, <&x_to_hscroll_mapper>;
         };
         scroll_v {
-            layers = <2>;
+            layers = <LOWER>;
             input-processors = <&zip_xy_scaler 1 100>, <&y_to_vscroll_mapper>, <&zip_scroll_transform (INPUT_TRANSFORM_Y_INVERT)>;
         };
     };
@@ -132,18 +125,7 @@
     keymap {
         compatible = "zmk,keymap";
 
-        /* 0: Colemak — default base */
-        base_colemak {
-            label = "colemak";
-            bindings = <
-                &kp CM_R1L1  &kp CM_R1L2  &kp CM_R1L3  &kp CM_R1L4  &kp CM_R1L5    &kp CM_R1R1  &kp CM_R1R2  &kp CM_R1R3  &kp CM_R1R4  &kp CM_R1R5
-                &bhm LSHIFT CM_R2L1  &bhm LALT CM_R2L2  &bhm LGUI CM_R2L3  &bhm LCTRL CM_R2L4  &kp CM_R2L5    &kp CM_R2R1  &bhm LCTRL CM_R2R2  &bhm LGUI CM_R2R3  &bhm LALT CM_R2R4  &bhm LSHIFT CM_R2R5
-                &kp CM_R3L1  &kp CM_R3L2  &kp CM_R3L3  &kp CM_R3L4  &kp CM_R3L5    &kp CM_R3R1  &kp CM_R3R2  &kp CM_R3R3  &kp CM_R3R4  &kp CM_R3R5
-                                                                &lt LOWER SPACE  &lt RAISE BSPC  &lt SYSTEM ENTER
-            >;
-        };
-
-        /* 1: QWERTY — toggle via chord (Q+P) or &to BASE_QWERTY on SYSTEM */
+        /* 0: QWERTY base */
         base_qwerty {
             label = "qwerty";
             bindings = <
@@ -154,7 +136,7 @@
             >;
         };
 
-        /* 2: LOWER / NUM — shared */
+        /* 1: LOWER / NUM — shared */
         lower_layer {
             label = "num";
             bindings = <
@@ -165,29 +147,29 @@
             >;
         };
 
-        /* 3: RAISE / NAV — unified */
+        /* 2: RAISE / NAV — unified */
         raise_layer {
             label = "raise";
             bindings = <
-                &kp ESC &kp HOME &kp UP &kp END &none    &bootloader &tog 6 &tog 7 &none &kp DEL
+                &kp ESC &kp HOME &kp UP &kp END &none    &bootloader &tog GAMING &tog FUSION &none &kp DEL
                 &kp TAB &kp LEFT &kp DOWN &kp RIGHT &none    &none &kp LCTRL &kp LGUI &kp LALT &bhm LSHIFT K_CMENU
                 &none &kp C_PREV &kp C_PP &kp C_NEXT &none    &sys_reset &bt BT_SEL 0 &bt BT_SEL 1 &bt BT_SEL 2 &bt BT_SEL 3
                                                                 &kp SPACE &none &none
             >;
         };
 
-        /* 4: SYSTEM — includes Colemak/QWERTY toggle */
+        /* 3: SYSTEM */
         system_layer {
             label = "system";
             bindings = <
-                &to BASE_COLEMAK &to BASE_QWERTY &bt BT_CLR &trans &trans   &trans &trans &trans &trans &trans
+                &trans &trans &bt BT_CLR &trans &trans   &trans &trans &trans &trans &trans
                 &bt BT_NXT &trans &trans &trans &trans   &trans &trans &trans &trans &trans
                 &bt BT_PRV &trans &trans &trans &trans   &trans &trans &trans &trans &trans
                                                                 &trans &trans &trans
             >;
         };
 
-        /* 5: MOUSE */
+        /* 4: MOUSE */
         mouse_layer {
             label = "mouse";
             bindings = <

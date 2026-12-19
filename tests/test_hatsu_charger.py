@@ -63,6 +63,27 @@ esac
             self.assertIn("WriteValue aya{sv} " + str(len(value)) + " " +
                           " ".join(map(str, value)) + " 1 type s request", result.stdout)
 
+    def test_control_fault_capture_validity(self):
+        frame = [8, 7, 1, 69, 128, 10, 0, 133, 0, 88, 159, 0x20, 0x04, 0x55,
+                 205, 12, 0, 0, 1, 1]
+        for suffix in ([], [4], [0x80, 0]):
+            for bits, capture in [(0, "unknown"), (0x80, "unavailable"),
+                                  (0x20, "20/unavailable"), (0xa0, "20/04")]:
+                result = self.read(frame[:13] + [frame[13] | bits] + frame[14:] + suffix,
+                                   "--control")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"REG09 capture={capture} probe=55", result.stdout)
+        frame[11:14] = [0, 0, 0xa0]
+        self.assertIn("REG09 capture=00/00 probe=00", self.read(frame, "--control").stdout)
+
+    def test_control_voltage_io_distinguished_from_low_cell(self):
+        frame = [8, 1, 1] + [0] * 16 + [0]
+        result = self.read(frame, "--control")
+        self.assertIn("reason=io P1.09=1 valid=0", result.stdout)
+        self.assertNotIn("mV", result.stdout)
+        frame[1], frame[19] = 4, 1
+        self.assertIn("reason=cell P1.09=1 valid=1 0 mV", self.read(frame, "--control").stdout)
+
     def test_automatic_control_states(self):
         for state, name in enumerate(("armed", "settling", "replug"), start=9):
             result = self.read([state, 0, 1] + [0] * 17, "--control")

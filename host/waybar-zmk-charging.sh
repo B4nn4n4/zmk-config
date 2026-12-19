@@ -44,6 +44,7 @@ chars=$(jq -r --arg u "$BLS_UUID" '
     | .key' <<<"$objects")
 
 name=""
+idle_state=0
 
 while IFS=$'\t' read -r devpath devname; do
     [ -n "$devpath" ] || continue
@@ -63,14 +64,18 @@ while IFS=$'\t' read -r devpath devname; do
             exit 0
         fi
         # If none are charging, keep the first successful reading.
-        name=${name:-${device:-keyboard}}
+        if [ -z "$name" ]; then
+            name=${device:-keyboard}
+            idle_state=$state
+        fi
     done <<<"$chars"
 done <<<"$devices"
 
+# BAS bits 1–2 indicate wired power. State 3 means discharging is inactive.
 if [ -z "$name" ]; then
     emit "" "no ZMK keyboard reporting charge state" absent
-elif [ -n "${ZMK_SHOW_IDLE:-}" ]; then
-    emit "󰂎" "$name: on battery" discharging
+elif (( (idle_state >> 1 & 3) == 1 && (idle_state >> 5 & 3) == 3 )); then
+    emit "${ZMK_SHOW_IDLE:+󰚥}" "$name: plugged in, not charging" plugged
 else
-    emit "" "$name: on battery" discharging
+    emit "${ZMK_SHOW_IDLE:+󰂎}" "$name: on battery" discharging
 fi

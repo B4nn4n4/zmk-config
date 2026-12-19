@@ -1,6 +1,6 @@
 # zmk-config (unified)
 
-Unified ZMK config for **3 keyboards × 2 base layouts** — Hatsu / Corneish Zen v2 / Tractyl (nice_nano + tracktyl shields). Targets **upstream ZMK main** (Zephyr 4.1) with shared QWERTY/Colemak.
+Hatsu, Corneish Zen v2 and Tractyl (nice_nano + tracktyl shields) share a single **QWERTY** base layout. This config targets **upstream ZMK main** (Zephyr 4.1).
 
 ## Boards
 
@@ -12,19 +12,19 @@ Unified ZMK config for **3 keyboards × 2 base layouts** — Hatsu / Corneish Ze
 
 ## Shared layouts
 
-- `config/layouts/alphas.h` — QWERTY vs Colemak (plain) per-row macros (`QW_R*`, `CM_R*`). Geometries differ so only letters are shared, not full `bindings` vectors.
+- `config/layouts/alphas.h` — shared QWERTY letter macros (`QW_R*`). Each board positions the keys for its own geometry.
 - `config/behaviors/homerow.dtsi` — shared 200 ms balanced hold-taps for home row modifiers.
 - `config/combos/umlauts.dtsi` — ä/ö/ü/ß combos for all three boards, parameterized by three `UML_ROW*` origin macros each keymap defines (so positions are computed, not hand-listed per board).
 - `config/west.yml` — `zmk@main` + `zmk-pmw3610-driver@main` for Tractyl trackball.
 
-Base layers (default Colemak, runtime toggle, not separate UF2s):
-- All boards share `0 BASE_COLEMAK` (plain `Q W F P G / A R S T D`), `1 BASE_QWERTY`, `2 LOWER/NUM`, `3 RAISE/NAV` and `4 SYSTEM`.
-- Hatsu and Zen have `5 GAMING` and `6 FUSION`. On FUSION, tap A for A or hold for Shift. The spare thumb positions (Hatsu 50 and Zen 37) are unbound on both bases and FUSION.
-- Tractyl has `5 MOUSE`, `6 GAMING` and `7 FUSION`. On FUSION, tap A for A or hold for middle click.
-- Toggle layouts with the outer letter pair (Q + ; on Colemak, Q + P on QWERTY). The two SYSTEM selectors jump directly to Colemak or QWERTY. Reboot returns to Colemak. Hatsu shows white on QWERTY and has no layer color on Colemak.
-- On Zen, hold thumb 41 for SYSTEM on either base.
-- To return to Colemak from FUSION, press thumb 41 on Hatsu or Zen. GAMING uses thumb 50 on Hatsu and 40 on Zen. On Tractyl, chord Space + Enter within 50 ms to exit either mode.
-- Hatsu Studio starts locked. Hold SYSTEM and press position 5 (left innermost top key, G on Colemak or T on QWERTY) to unlock. If Studio has saved an older keymap, restore the firmware bindings from a trusted configuration before relying on the new keys.
+### Layers
+
+- All boards boot into `0 BASE_QWERTY` and share `1 LOWER/NUM`, `2 RAISE/NAV` and `3 SYSTEM`. Hatsu leaves the base layer dark so battery and charging indications remain visible.
+- Hatsu and Zen have `4 GAMING` and `5 FUSION`. On FUSION, tap A for A or hold for Shift. The spare thumb positions (Hatsu 50 and Zen 37) are unbound on QWERTY and FUSION.
+- Tractyl has `4 MOUSE`, `5 GAMING` and `6 FUSION`. On FUSION, tap A for A or hold for middle click.
+- On Zen, hold thumb 41 for SYSTEM on QWERTY.
+- To return to QWERTY from FUSION, press thumb 41 on Hatsu or Zen. GAMING uses thumb 50 on Hatsu and 40 on Zen. On Tractyl, chord Space + Enter within 50 ms to exit either mode.
+- Hatsu Studio starts locked. Hold SYSTEM and press position 5 (left innermost top key, T on QWERTY) to unlock. If Studio has saved an older keymap, restore the firmware bindings from a trusted configuration before relying on the new keys.
 
 All boards keep F-keys and numbers on NUM, arrows and media keys on NAV, and Bluetooth controls on SYSTEM.
 
@@ -32,9 +32,7 @@ All boards keep F-keys and numbers on NUM, arrows and media keys on NAV, and Blu
 
 `X` is the anchor, the other key is the vowel: **X+A = ä, X+O = ö, X+U = ü, X+Z = ß** (`Z` for the "sz" transliteration — QWERTY's `S` shares the ring finger with `X` and can't be chorded). Hold either shift for Ä/Ö/Ü.
 
-Requires the host layout **US, international with AltGr dead keys** — the combos emit `RA(Q)/RA(P)/RA(Y)/RA(S)`, not Unicode. `ö` and `ü` are forked per base layer since those vowels move between Colemak and QWERTY; `ä` and `ß` share positions and are single combos. Active on both bases plus `FUSION`, never on `GAMING`. Needs `CONFIG_ZMK_COMBO_MAX_COMBOS_PER_KEY=8` (six combos share `X`; ZMK's default cap is 5, counted at compile time regardless of layer scoping).
-
-On Colemak, `O` is the right homerow shift — hold the shift a beat before chording, or `right-shift + X` fires `ö` instead of capital `X`.
+Set the host layout to **US, international with AltGr dead keys**. The four combos send `RA(Q)/RA(P)/RA(Y)/RA(S)` on QWERTY and FUSION only.
 
 ### Trackball scrolling (Tractyl)
 
@@ -51,66 +49,57 @@ Hold **LOWER** for vertical, **RAISE** for horizontal. Reachable three ways: the
 <!-- KEYMAP-OVERVIEW-START -->
 
 ### Hatsu · 52 keys
-Source: `config/hatsu_left.keymap (symlinked as hatsu_right.keymap) · 52 keys (pos 0–51) · 7 layers · 10 combos`
+Source: `config/hatsu_left.keymap (symlinked as hatsu_right.keymap) · 52 keys (pos 0–51) · 6 layers · 7 combos`
 
 **Combos (Hatsu · 52 keys)** — 50 ms timeout unless noted
 
 | Name | Keys (pos) | Output | Note |
 |---|---|---|---|
 | `combo_esc` | 0 + 1 | `ESC` | top-left two keys |
-| `combo_base_flip` | 1 + 10 | `&tog BASE_QWERTY (flip-flop)` | Q + ; — toggles Colemak ↔ QWERTY |
-| `combo_bootload` | 44 + 47 | `&bootl (UF2)` | hidden thumb chord (both ∅ on base layers) |
-| `combo_sysreset` | 45 + 46 | `&sys_reset` | hidden thumb chord (both ∅ on base layers) |
-| `combo_ae` | 26 + 13 | `ä — &kp RA(Q)` | X + A · both bases · **40 ms** ("ax" is a real bigram) |
-| `combo_ss` | 26 + 25 | `ß — &kp RA(S)` | X + Z · both bases · Z not S ("sz"); QWERTY S shares the ring finger with X |
-| `combo_oe_cm` | 26 + 22 | `ö — &kp RA(P)` | X + O · Colemak only |
-| `combo_ue_cm` | 26 + 8 | `ü — &kp RA(Y)` | X + U · Colemak only |
+| `combo_bootload` | 44 + 47 | `&bootl (UF2)` | hidden thumb chord (both ∅ on QWERTY) |
+| `combo_sysreset` | 45 + 46 | `&sys_reset` | hidden thumb chord (both ∅ on QWERTY) |
+| `combo_ae` | 26 + 13 | `ä — &kp RA(Q)` | X + A · QWERTY + FUSION · **40 ms** ("ax" is a real bigram) |
+| `combo_ss` | 26 + 25 | `ß — &kp RA(S)` | X + Z · QWERTY + FUSION · Z not S ("sz"); QWERTY S shares the ring finger with X |
 | `combo_oe_qw` | 26 + 9 | `ö — &kp RA(P)` | X + O · QWERTY + FUSION |
 | `combo_ue_qw` | 26 + 7 | `ü — &kp RA(Y)` | X + U · QWERTY + FUSION |
 
 ![Layer overview — Hatsu · 52 keys](docs/keymap-hatsu.svg)
 
 ### Corneish Zen · 42 keys
-Source: `config/corneish_zen.keymap · 42 keys (pos 0–41: 3×12 + 6 thumbs) · 7 layers · 10 combos`
+Source: `config/corneish_zen.keymap · 42 keys (pos 0–41: 3×12 + 6 thumbs) · 6 layers · 7 combos`
 
 **Combos (Corneish Zen · 42 keys)** — 50 ms timeout unless noted
 
 | Name | Keys (pos) | Output | Note |
 |---|---|---|---|
 | `combo_esc` | 1 + 2 | `ESC` | Q + W |
-| `combo_base_flip` | 1 + 10 | `&tog BASE_QWERTY (flip-flop)` | Q + ; — toggles Colemak ↔ QWERTY |
 | `combo_bootload` | 0 + 11 | `&bootloader` | outer top-row ∅ pair |
 | `combo_sysreset` | 12 + 23 | `&sys_reset` | outer homerow ∅ pair |
-| `combo_ae` | 26 + 13 | `ä — &kp RA(Q)` | X + A · both bases · **40 ms** ("ax" is a real bigram) |
-| `combo_ss` | 26 + 25 | `ß — &kp RA(S)` | X + Z · both bases · Z not S ("sz"); QWERTY S shares the ring finger with X |
-| `combo_oe_cm` | 26 + 22 | `ö — &kp RA(P)` | X + O · Colemak only |
-| `combo_ue_cm` | 26 + 8 | `ü — &kp RA(Y)` | X + U · Colemak only |
+| `combo_ae` | 26 + 13 | `ä — &kp RA(Q)` | X + A · QWERTY + FUSION · **40 ms** ("ax" is a real bigram) |
+| `combo_ss` | 26 + 25 | `ß — &kp RA(S)` | X + Z · QWERTY + FUSION · Z not S ("sz"); QWERTY S shares the ring finger with X |
 | `combo_oe_qw` | 26 + 9 | `ö — &kp RA(P)` | X + O · QWERTY + FUSION |
 | `combo_ue_qw` | 26 + 7 | `ü — &kp RA(Y)` | X + U · QWERTY + FUSION |
 
 ![Layer overview — Corneish Zen · 42 keys](docs/keymap-zen.svg)
 
 ### Tractyl · 33 keys
-Source: `config/tracktyl.keymap + shields/tracktyl/tracktyl.dtsi transform (3×10 + 3 thumbs) · 33 keys (pos 0–32) · 8 layers · 13 combos`
+Source: `config/tracktyl.keymap + shields/tracktyl/tracktyl.dtsi transform (3×10 + 3 thumbs) · 33 keys (pos 0–32) · 7 layers · 10 combos`
 
 **Combos (Tractyl · 33 keys)** — 50 ms timeout unless noted
 
-Only the exit chord runs on GAMING. Bootloader, reset and base flip run on the two bases only.
-Escape also runs on FUSION. Both middle-click chords run on the bases, MOUSE and FUSION.
+Only the exit chord runs on GAMING. Bootloader and reset chords run only on QWERTY.
+Escape also runs on FUSION. Both middle-click chords run on QWERTY, MOUSE and FUSION.
 
 | Name | Keys (pos) | Output | Note |
 |---|---|---|---|
 | `combo_esc` | 0 + 1 | `ESC` | Q + W |
-| `combo_middleclick` | 12 + 13 | `&mlt 2 MCLK (tap MCLK / hold LOWER)` | **scroll combo** — holding it puts the trackball in vertical scroll |
-| `combo_middlepress` | 16 + 17 | `&mkp MCLK` | N+E position pair |
+| `combo_middleclick` | 12 + 13 | `&mlt LOWER MCLK (tap MCLK / hold LOWER)` | **scroll combo** — holding it puts the trackball in vertical scroll |
+| `combo_middlepress` | 16 + 17 | `&mkp MCLK` | J + K |
 | `combo_bootload` | 0 + 30 | `&bootloader` | Q + LOWER/Space thumb |
 | `combo_sysreset` | 0 + 24 | `&sys_reset` | Q + B |
-| `combo_base_flip` | 0 + 9 | `&tog BASE_QWERTY (flip-flop)` | Q + ; — toggles Colemak ↔ QWERTY |
-| `combo_exit_mode` | 30 + 32 | `&to BASE_COLEMAK` | Space + Enter on GAMING or FUSION |
-| `combo_ae` | 21 + 10 | `ä — &kp RA(Q)` | X + A · both bases · **40 ms** ("ax" is a real bigram) |
-| `combo_ss` | 21 + 20 | `ß — &kp RA(S)` | X + Z · both bases · Z not S ("sz"); QWERTY S shares the ring finger with X |
-| `combo_oe_cm` | 21 + 19 | `ö — &kp RA(P)` | X + O · Colemak only |
-| `combo_ue_cm` | 21 + 7 | `ü — &kp RA(Y)` | X + U · Colemak only |
+| `combo_exit_mode` | 30 + 32 | `&to BASE_QWERTY` | Space + Enter on GAMING or FUSION |
+| `combo_ae` | 21 + 10 | `ä — &kp RA(Q)` | X + A · QWERTY + FUSION · **40 ms** ("ax" is a real bigram) |
+| `combo_ss` | 21 + 20 | `ß — &kp RA(S)` | X + Z · QWERTY + FUSION · Z not S ("sz"); QWERTY S shares the ring finger with X |
 | `combo_oe_qw` | 21 + 8 | `ö — &kp RA(P)` | X + O · QWERTY + FUSION |
 | `combo_ue_qw` | 21 + 6 | `ü — &kp RA(Y)` | X + U · QWERTY + FUSION |
 
@@ -146,8 +135,9 @@ flag):
 }
 ```
 
-Empty `text` when on battery, so the module hides itself; `ZMK_SHOW_IDLE=1` keeps it
-visible. Classes: `charging` / `discharging` / `absent`.
+The module hides when charging stops. Set `ZMK_SHOW_IDLE=1` to keep it visible.
+The `plugged` class means USB power is present and charging is inactive, as
+at the Hatsu 80% cutoff. The other classes are `charging`, `discharging` and `absent`.
 If several devices match, the first charging device wins. Otherwise the module
 shows the first readable device's battery state.
 
@@ -261,9 +251,12 @@ The encrypted control UUID is `122b16e4-2904-40d1-973e-ab0d508967fd`.
 Reading it never starts a test. The controller reserves REG09 for start
 checks and fault diagnosis. Periodic samples and watchdog service skip
 REG09, and the separate `--faults` command is unavailable.
-The control snapshot reports the captured pair. The left LED, USB charging
-bit and BLE charge state use the charger phase in both modes. Reset images
-omit the charger controller.
+The control snapshot reports the captured REG09 history and current values,
+or marks any unavailable bytes. Capture validity is unknown on older firmware.
+Use the matching host reader with new firmware. Older readers include the
+capture flags in the displayed probe value.
+The left LED, USB charging bit and BLE charge state use the charger phase in
+both modes. Reset images omit the charger controller.
 
 ### Automatic Hatsu Qi charging
 
@@ -358,6 +351,9 @@ changes and every 30 seconds while connected. The right saves changes
 locally and keeps its last policy while disconnected. Each half uses its
 own build default when the override is cleared. The host command confirms
 the left write only. An older left cannot send the override to the right.
+If a write fails, the left continues to send its last saved policy. If it
+cannot read the saved policy at boot, it waits for a successful save before
+sending an override.
 
 ```sh
 host/hatsu-voltage.sh --limit-80 on
@@ -442,44 +438,10 @@ if you notice heat, swelling, unusual smells or unexpected charging.
 
 ### Left P1.09 experiment (retired)
 
-**Do not reuse the P1.09 image from cddec89.** It is excluded from subsequent
-debug builds. On the tested left half, REG08 stayed at 0x45 (disabled) after
-reducing the limits, then changed to 0x55 (fast charge) during a 1,923 ms
-low pulse. It still read 0x55 at the 350 ms release check. The fallback set
-fast charge to zero and the phase went back to disabled. Charging subsequently
-resumed with REG02 back at 0xA2 and REG00 still at 0x00, consistent with the
-[SGM41511 watchdog](https://www.sg-micro.com/product/SGM41511) restoring charge
-current while retaining the input limit. USB removal stopped charging.
-
-The timer bounds the GPIO pulse only. Releasing to high impedance cannot be
-relied on to stop charging, and the zero-current fallback did not persist.
-The 100 mA input limit applied during this experiment may change on reconnect.
-Verify a reliable stop mechanism and appropriate limits for the cell and
-power source before any further live test.
-
-Only `hatsu-left-p109-debug.uf2` includes `CONFIG_HATSU_P109_TEST`. It boots
-with P1.09 untouched. The stock R1.00.26 charger initialization drives this
-pin low. Its connection to the charger's active-low enable input is inferred.
-The test targets the observed left board configuration with USB data connected,
-Qi disconnected and an operator present. It is not a continuous charging mode.
-
-An explicit encrypted write to `82a1058f-3ac8-4dcb-b50b-0a84fdfbd159` within
-five minutes of boot requests one test. It consumes the same fault snapshot
-as `--faults`, so a prior fault capture prevents the test. The firmware checks
-the chip, power, cell voltage (3200–3500 mV), faults, pin and charger settings.
-It lowers the input limit to 100 mA and fast and precharge settings to 60 mA,
-checks readback and verifies charging is still off before pulling P1.09 low.
-An independent kernel timer releases the line after at most two seconds under
-normal interrupt operation. The worker releases it earlier on completion or error.
-Only after verifying release and the disabled phase can it restore the original
-settings. If stopping cannot be confirmed it attempts to set fast-charge current
-to zero when the reduced setting is still present. No protection is disabled.
-
-`host/hatsu-voltage.sh --p109` reads the cached result without activating the
-pin. REG08 bits 4–3 show the phase. The active field records a precharge or
-fast charge observation, or zero if none was seen. Check the sample count,
-release phase and restore flag. A phase change alone cannot establish actual
-battery current. Disconnect USB if stopping or restoration fails.
+**Do not flash the retired P1.09 image from cddec89.** Releasing the pin to
+high impedance failed to stop charging, and charging resumed after the
+zero-current fallback. The host reader retains `--p109` for read-only
+inspection of a cached result on an older image.
 
 ### USB battery reporting
 
@@ -559,7 +521,7 @@ Charging (page `0x85`, usage `0x44`) occupies bit 0 of the next byte. The final 
 is an always-released Consumer Mute bit with padding. This gives Linux an ordinary
 input capability so it does not discard a battery-only interface; it never sends
 a Mute press. `GET_REPORT` returns a fresh snapshot of ZMK's cached battery level
-and USB power state. Interrupt reports run on battery/USB events and every 30
+and the board's charging flag. Interrupt reports run on battery/USB events and every 30
 seconds while configured, with one-second retries on write errors. Suspended USB
 is not woken for telemetry; resume/reconnect restarts reports.
 
@@ -606,10 +568,13 @@ upower --enumerate
 
 Find two distinct keyboard device batteries, then inspect their UPower paths with
 `upower --show-info <path>`. Check kernel logs for absence of duplicate-name/`-17`
-registration errors. Both HID interfaces enumerating is not sufficient proof. The left should report wired power while its USB data
-cable is connected. Connect/disconnect the **right** charging cable independently:
-only the right charging flag should change, with its own percentage. Check typing
-on all boards, Studio on Hatsu and the trackball on Tractyl. Verify that only
+registration errors. Verify both battery readings even if both HID interfaces
+enumerate. On Zen and Tractyl, the left charging flag follows the USB
+data cable, and connecting or disconnecting the right charging cable changes
+only the right flag. Verify that each half reports its own percentage. On managed
+Hatsu, each flag follows that half's active charger phase. A plugged-in half may
+report inactive during preflight, after a stop or when the cell is full. Check
+typing on all boards, Studio on Hatsu and the trackball on Tractyl. Verify that only
 Tractyl advertises a mouse. Check suspend/resume, unplug/replug, and split
 disconnect/reconnect. Inspect Feature 2 when testing missing/stale right data, not
 just a cached desktop value. Feature reads need permitted access to the selected
@@ -692,7 +657,7 @@ with `build_matrix_path` + `config_path: config`. Artifacts keep their board-spe
 names: `hatsu-firmware`, `zen-firmware`, and `tractyl-firmware`.
 
 Run `python3 -B -m unittest discover -s tests -v` for workflow routing,
-keymaps and host tools. Use Python with PyYAML, Bash and either `sha256sum`
+charger simulations, keymaps and host tools. Use GCC, Python with PyYAML, Bash and either `sha256sum`
 or `shasum`. Install `jq` and `tclsh` to include the Waybar and OpenOCD mock
 tests. No debugger or keyboard is needed. Check workflow syntax with
 `actionlint .github/workflows/*.yml`.
@@ -709,6 +674,6 @@ Tractyl: [badjeff pmw3610](https://github.com/badjeff).
 
 ## Flashing
 
-- Hatsu: hold **SYSTEM** and press top-row position **3** (left, Colemak F / QWERTY E) or **8** (right, Colemak U / QWERTY I). Copy the matching UF2 to `AM_HATSU`. `settings_reset` UF2 wipes bonds if pairing is stuck.
+- Hatsu: hold **SYSTEM** and press top-row position **3** (left, E) or **8** (right, I). Copy the matching UF2 to `AM_HATSU`. `settings_reset` UF2 wipes bonds if pairing is stuck.
 - Zen/Tractyl: double-tap reset → copy UF2 (see upstream docs).
 - If `CI` fails: `gh run view <id> --log-failed | grep -i error`.

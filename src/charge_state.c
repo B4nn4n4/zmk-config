@@ -3,12 +3,13 @@
  * "Battery Level Status" characteristic (0x2BED), which carries a charge-state
  * field that plain BAS 1.0 (0x2A19, level only) does not.
  *
- * Zephyr implements the characteristic; nothing in ZMK ever populates it, so
- * this module drives it from ZMK's USB connection state.
+ * Zephyr implements the characteristic. This module populates wired power from
+ * ZMK's USB connection state and uses the managed Hatsu charger phase when
+ * available, falling back to USB power on other builds.
  *
- * Central half only — see README. The peripheral has no channel to push VBUS
- * state back over the split link without forking ZMK, so there is deliberately
- * no per-half reporting here.
+ * Central half only — see README. The separate split telemetry channel
+ * supplies the peripheral state to the USB HID battery interface.
+ * BLE Battery Level Status always describes the central.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -37,9 +38,9 @@ static void charge_state_update(struct k_work *work) {
     bt_bas_bls_set_battery_present(BT_BAS_BLS_BATTERY_PRESENT);
 
     /*
-     * Qi charging is not firmware-detectable on any board here (AGENTS.md), so
-     * UNKNOWN rather than NOT_CONNECTED: a keyboard on a Qi pad is charging
-     * and we genuinely cannot tell.
+     * Managed Hatsu can infer a Qi source. Its diagnostic control exposes
+     * that inference separately. Keep the standard wireless source UNKNOWN
+     * across boards, including those with only wired power sensing.
      */
     bt_bas_bls_set_wireless_external_power_source(BT_BAS_BLS_WIRELESS_POWER_UNKNOWN);
 
