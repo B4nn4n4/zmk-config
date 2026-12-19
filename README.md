@@ -443,6 +443,28 @@ high impedance failed to stop charging, and charging resumed after the
 zero-current fallback. The host reader retains `--p109` for read-only
 inspection of a cached result on an older image.
 
+### BLE split battery telemetry (right half)
+
+All three central halves also enable `src/ble_split_battery.c` with:
+
+```conf
+CONFIG_ZMK_BLE_SPLIT_BATTERY_REPORTING=y
+```
+
+This exposes the peripheral (right) half's cached split battery state from
+`src/split_battery.c` over an encrypted read+notify BLE GATT characteristic on
+the central half:
+
+- Service UUID: `60f554b9-ec21-443a-b22f-2eb6d9b88d27`
+- Characteristic UUID: `f22910da-805a-4335-88bc-e3053bb77382`
+- Payload (4 bytes): `version(1) available(0|1) level(0..100) charging(0|1)`
+
+When the right half has not reported yet, disconnects, or exceeds the 35-second
+staleness timeout, `available` is `0` and `level`/`charging` are `0` (never
+fabricated as `0%` discharging). Notifications push on state changes, disconnect,
+staleness, and initial subscription, while deduplicating unchanged heartbeats.
+`settings_reset` and peripheral builds omit this service automatically.
+
 ### USB battery reporting
 
 All three central halves also enable `src/usb_battery.c` with:
@@ -594,6 +616,7 @@ Local regression tests compile the actual module against API stubs and parse its
 HID descriptor (no firmware toolchain or external Python packages needed):
 
 ```sh
+python3 -B -m unittest discover -s tests/ble_split_battery -v
 python3 -B -m unittest discover -s tests/usb_battery -v
 python3 -B -m unittest discover -s tests/split_battery -v
 # Or, when Python/GCC are not installed:
@@ -606,7 +629,8 @@ Zephyr firmware build or USB enumeration on hardware.
 
 ### Limitations
 
-- **The BLE charging characteristic remains central-only.** USB additionally exposes
+- **Standard BAS 1.1 (`0x2BED`) remains central-only.** Both USB (`HID_2`) and
+  the encrypted BLE GATT service (`60f554b9-ec21-443a-b22f-2eb6d9b88d27`) expose
   one peripheral via the private input-split relay. More than one peripheral is
   deliberately rejected at compile time instead of merging their states.
 - **Right-half VBUS sensing is not hardware-verified.** Reading the nRF POWER
@@ -627,7 +651,8 @@ Zephyr firmware build or USB enumeration on hardware.
 It checks `.github/build-filters.yml` and calls each affected board workflow once:
 
 - Shared layouts, behaviors, combos, manifest, charge-state sources
-  (`src/charge_state.c`, `src/usb_battery.c`, `src/split_battery.c`), split telemetry
+  (`src/charge_state.c`, `src/ble_split_battery.c`, `src/usb_battery.c`,
+  `src/split_battery.c`), split telemetry
   behavior, headers, bindings and `config/telemetry/**`, module metadata,
   build-system files, or `.github/**` changes → all three boards, including Hatsu.
 - Board-only changes → only affected boards, even when several boards change together.

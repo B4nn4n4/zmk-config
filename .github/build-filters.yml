@@ -6,6 +6,7 @@ shared:
   - 'config/combos/**'
   - 'config/west.yml'
   - 'src/charge_state.c'
+  - 'src/ble_split_battery.c'
   - 'src/usb_battery.c'
   - 'src/split_battery.c'
   - 'src/split_battery_activity.h'
