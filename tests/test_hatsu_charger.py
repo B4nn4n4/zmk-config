@@ -133,6 +133,39 @@ esac
                       "64 16 59 74 7F 82 77 48 54 80 14"):
             self.assertIn(field, result.stdout)
 
+    def test_pin_trace(self):
+        marked = SAMPLE + [81, 5, 2, 1, 0, 1, 4, 0, 255, 255]
+        self.assertEqual(self.read(marked, "--charger").stdout, self.read(SAMPLE, "--charger").stdout)
+        self.assertEqual(self.read(marked, "--pins").stdout,
+                         "P0.04=1 edges=258 low_us=256 P0.25=0 edges=4 low_us=65535\n")
+        for value in (SAMPLE, marked[:-1], SAMPLE + [0] * 10, marked + [0]):
+            self.assertNotEqual(self.read(value, "--pins").returncode, 0)
+        for flags in (0, 8, 16, 36):
+            marked[13] = flags
+            self.assertNotEqual(self.read(marked, "--pins").returncode, 0)
+
+    def test_capture_requires_battery_qi_and_rearm(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            script = path / "capture"
+            script.write_bytes(READER.with_name("hatsu-qi-capture.sh").read_bytes())
+            reader = path / READER.name
+            reader.write_text("""#!/usr/bin/env bash
+case "$1" in
+    --pins) echo 'P0.04=1 edges=2 low_us=245 P0.25=1 edges=0 low_us=0' ;;
+    --control) read -r line < states || exit 1; sed -i '1d' states; echo "$line" ;;
+    *) exit 2 ;;
+esac
+""")
+            reader.chmod(0o755)
+            battery = "armed reason=ok P1.09=1 VBUS=0 P0.05=0 Qi-source=0 Qi-awake=0 idle=1"
+            qi = "settling reason=ok P1.09=1 VBUS=0 P0.05=0 Qi-source=1 Qi-awake=1 idle=1"
+            for frames, success in [([battery, qi, battery], True), ([qi, battery], False),
+                                    ([battery, qi, battery.replace("armed", "locked")], False)]:
+                (path / "states").write_text("\n".join(frames) + "\n")
+                run = subprocess.run(["bash", script], cwd=path, capture_output=True, timeout=5)
+                self.assertEqual(run.returncode == 0, success, run.stderr)
+
     def test_status_bits_and_clamps(self):
         data = SAMPLE.copy()
         data[1:4] = [0x17, 0x3B, 0x6C]

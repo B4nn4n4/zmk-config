@@ -347,6 +347,33 @@ so the rested percentage can be much lower. The host can also show an older
 reading because ZMK pauses its battery timer at idle. This optional cutoff
 does not replace charger safety limits or measure true cell capacity.
 
+### Left Qi input diagnostic
+
+The manual **Build Hatsu Debug** workflow includes `hatsu-left-qi-pins.uf2`.
+It retains Studio and the automatic left charging policy. Only this image
+observes P0.04 and P0.25, the inputs used by the stock charge manager.
+The pins have no internal pull. Both-edge interrupts run for 20 minutes
+from boot, then release the inputs. A read error in the interrupt or
+2,048 callbacks on either input stops capture early. No wake source is added.
+
+On the paired Linux host, run `host/hatsu-qi-capture.sh` within that window.
+The script only reads Bluetooth. Begin on USB, off the pad. Disconnect USB,
+wait 10 seconds on battery, center the left on Qi for 10 seconds, then lift
+it and leave it on battery. Keep the pack under observation. Remove power
+immediately if you notice heat, swelling or an unusual smell. The script
+exits after the controller rearms and the Qi sleep guard clears. A reader
+error or timeout does not stop automatic charging.
+
+`host/hatsu-voltage.sh --pins` gives one live sample. The encrypted charger
+read keeps the 12 cached charger bytes and appends 10 live bytes. These are
+`Q`, flags (bits 0 and 1 for the levels, 2 running, 3 error, 4 noise limit),
+then two little-endian pairs of 16-bit values in P0.04, P0.25 order.
+Each pair reports the callback count and the last completed low interval
+in microseconds, capped at 65535. Counts can miss very short pulses.
+Timing includes interrupt latency. Compare the first transitions on placement
+with the later probe and removal. A change during the probe alone does not
+establish that a pin can wake the board on placement.
+
 ### Supervised left Qi test
 
 Only the manual debug workflow builds `hatsu-left-qi-test.uf2`. This image

@@ -53,3 +53,12 @@ config HATSU_CHARGE_LIMIT_80
       Stop managed USB and Qi charging at 80 percent estimated from voltage.
       An encrypted Bluetooth setting can override this default across boots.
       Removing power and reconnecting is required after a limit stop.
+
+config HATSU_QI_PIN_TRACE
+    bool "Capture left charger input transitions for 20 minutes after boot"
+    depends on HATSU_QI_AUTO_CHARGE && GPIO
+    default n
+    help
+      Diagnostic Studio image only. Observe P0.04 and P0.25 as inputs without
+      pulls. Expose live levels and interrupt counts in charger telemetry.
+      Does not enable wake or change the charging policy.
