@@ -23,3 +23,10 @@ bool hatsu_charge_active(void);
 #ifdef CONFIG_HATSU_QI_AUTO_CHARGE
 bool hatsu_qi_keep_awake(void);
 #endif
+#ifdef CONFIG_HATSU_QI_WAKE
+void hatsu_qi_prepare_sleep(void);
+void hatsu_qi_wake_report(uint8_t out[10]);
+#ifdef CONFIG_HATSU_QI_WAKE_TEST
+bool hatsu_qi_short_sleep(void);
+#endif
+#endif

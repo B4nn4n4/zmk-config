@@ -23,7 +23,7 @@ class HatsuPulseTest(unittest.TestCase):
 
     def test_auto_charge(self):
         matrix = (ROOT / "build-hatsu-debug.yaml").read_text()
-        self.assertEqual(matrix.count("CONFIG_HATSU_USB_AUTO_CHARGE=y"), 3)
+        self.assertEqual(matrix.count("CONFIG_HATSU_USB_AUTO_CHARGE=y"), 4)
         self.assertIn("artifact-name: hatsu-left-auto-charge-debug", matrix)
         self.compile_and_run("hatsu_charger", "hatsu_charge_control",
                              "-DCONFIG_HATSU_USB_AUTO_CHARGE=1")
@@ -38,7 +38,7 @@ class HatsuPulseTest(unittest.TestCase):
 
     def test_auto_qi(self):
         matrix = (ROOT / "build-hatsu-debug.yaml").read_text()
-        self.assertEqual(matrix.count("CONFIG_HATSU_QI_AUTO_CHARGE=y"), 1)
+        self.assertEqual(matrix.count("CONFIG_HATSU_QI_AUTO_CHARGE=y"), 2)
         self.assertNotIn("CONFIG_HATSU_QI_PIN_TRACE", (ROOT / "build-hatsu.yaml").read_text())
         self.compile_and_run("hatsu_charger", "hatsu_charge_control",
                              "-DCONFIG_HATSU_USB_AUTO_CHARGE=1", "-DCONFIG_HATSU_QI_AUTO_CHARGE=1")
@@ -55,11 +55,21 @@ class HatsuPulseTest(unittest.TestCase):
     def test_pin_trace(self):
         self.compile_and_run("hatsu_qi_trace", "hatsu_qi_trace")
 
+    def test_qi_wake(self):
+        release = (ROOT / "build-hatsu.yaml").read_text()
+        self.assertIn("CONFIG_HATSU_QI_WAKE=y", release)
+        self.assertNotIn("CONFIG_HATSU_QI_WAKE_TEST", release)
+        for extra in ([], ["-DCONFIG_HATSU_QI_WAKE_TEST=1"]):
+            self.compile_and_run("hatsu_charger", "hatsu_charge_control",
+                                 "-DCONFIG_HATSU_USB_AUTO_CHARGE=1", "-DCONFIG_HATSU_QI_AUTO_CHARGE=1",
+                                 "-DCONFIG_HATSU_QI_WAKE=1", *extra)
+
     def compile_and_run(self, module, harness, *flags):
         with tempfile.TemporaryDirectory() as tmp:
             src = (ROOT / f"src/{module}.c").read_text()
             if module == "hatsu_charger":
                 src += (ROOT / "src/hatsu_charge_limit.c").read_text()
+                src += (ROOT / "src/hatsu_qi_activity.h").read_text()
             for header in re.findall(r'#include <((?:zephyr|hal|zmk|drivers)/[^>]+)>', src):
                 if header == "zmk/hatsu_charger.h":
                     header = "zmk/event_manager.h"
