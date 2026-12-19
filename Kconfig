@@ -163,6 +163,26 @@ config ZMK_USB_BATTERY_REPORTING
       report 2 includes explicit validity for raw readers. Central reporting does
       not require BLE or the BLE reporting option; the split relay requires BLE.
 
+config ZMK_PASSKEY_BLE
+    bool "Experimental FIDO2/CTAP2 passkey authenticator over BLE GATT (0xFFFD)"
+    depends on ZMK_BLE && SETTINGS
+    depends on !ZMK_SPLIT || ZMK_SPLIT_ROLE_CENTRAL
+    select MBEDTLS
+    select MBEDTLS_PSA_CRYPTO_C
+    select PSA_WANT_ALG_SHA_256
+    select PSA_WANT_ALG_ECDSA
+    select PSA_WANT_ECC_SECP_R1_256
+    select PSA_WANT_KEY_TYPE_ECC_PUBLIC_KEY
+    select PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_BASIC
+    select PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_IMPORT
+    select PSA_WANT_GENERATE_RANDOM
+    help
+      Exposes the standard FIDO BLE GATT service (0xFFFD) on the central half
+      with minimal CTAP2 GetInfo, MakeCredential, and GetAssertion support
+      using ES256 (P-256) keys derived from a persistent NVS master secret.
+      Any keypress confirms User Presence and is swallowed so it does not
+      type into the host.
+
 DT_COMPAT_ZMK_BOOT_MAGIC_KEY := zmk,boot-magic-key
 
 config ZMK_BOOT_MAGIC_KEY
