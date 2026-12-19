@@ -17,6 +17,7 @@ target_sources_ifdef(CONFIG_HATSU_QI_PIN_TRACE app PRIVATE src/hatsu_qi_trace.c)
 # Input-split references this virtual device even when BLE telemetry is disabled.
 target_sources_ifdef(CONFIG_DT_HAS_ZMK_SPLIT_BATTERY_SOURCE_ENABLED app PRIVATE src/split_battery.c)
 target_sources_ifdef(CONFIG_ZMK_SPLIT_BATTERY_TELEMETRY app PRIVATE src/behaviors/behavior_split_battery.c)
+target_sources_ifdef(CONFIG_ZMK_BLE_SPLIT_BATTERY_REPORTING app PRIVATE src/ble_split_battery.c)
 target_sources_ifdef(CONFIG_ZMK_USB_BATTERY_REPORTING app PRIVATE src/usb_battery.c)
 
 if(CONFIG_HATSU_QI_AUTO_CHARGE AND CONFIG_ZMK_SLEEP)
