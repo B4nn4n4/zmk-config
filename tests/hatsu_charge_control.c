@@ -704,7 +704,7 @@ static void test_sleep_arm(void) {
 }
 
 static void test_wake_sources(void) {
-    for (int i = 0; i < 13; i++) {
+    for (int i = 0; i < 14; i++) {
         reset();
         transition(NO_USB);
         usb = false;
@@ -751,18 +751,32 @@ static void test_wake_sources(void) {
             break;
         case 12:
             break;
+        case 13:
+            /* The pad can pulse P0.04 before the receiver has steady power. */
+            regs[8] = 1;
+            regs[10] = 0;
+            break;
         }
         capture_wake();
         assert(!mock_power.GPREGRET2);
         step(0);
         assert(!wake_pending && !armed);
-        if (i != 12) {
+        if (i < 12) {
             assert(!wake_accepted && !session_active);
             continue;
         }
+        if (i == 13) {
+            assert(live.mode == ARMED && !wake_accepted && !qi_selected());
+            for (int j = 0; j < 8; j++)
+                step(1000);
+            assert(can_arm_wake() && !session_active && !armed);
+            regs[8] = 0x44;
+            regs[10] = 0x80;
+            step(1000);
+        }
         uint8_t report[10];
         hatsu_qi_wake_report(report);
-        assert(report[0] == 'W' && (report[1] & 15) == 15);
+        assert(report[0] == 'W' && (report[1] & 15) == (i == 12 ? 15 : 11));
         assert(live.mode == SETTLING && qi_selected() && !fault_reads);
         step(2000);
         assert(live.mode == PROBING && armed && fault_reads == 2);

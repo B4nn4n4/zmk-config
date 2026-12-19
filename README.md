@@ -269,8 +269,8 @@ half and reset images do not include the charger controller.
 
 The standard left Studio image enables `CONFIG_HATSU_QI_AUTO_CHARGE`
 and `CONFIG_HATSU_QI_WAKE`. Let the left half reach `armed` on battery
-alone before setting it on the pad. Leave USB disconnected. The receiver already supplied power
-on the tested left half with P1.00 untouched. Both wired indicators were
+alone before setting it on the pad. Leave USB disconnected. The receiver
+supplied power on the tested left half with P1.00 untouched. Both wired indicators were
 low and the SGM41511 reported good input power. This combination selects Qi.
 
 The controller runs the same two-second settling delay, 60 mA probe,
@@ -287,8 +287,8 @@ Studio locking still run. The controller renews the sleep guard on each
 healthy poll. The guard normally expires within 2.5 seconds. After pad
 removal it allows up to 5.5 seconds for the battery checks to finish.
 The battery sleep timeout remains one hour from the last activity.
-The six-hour charge limit and
-the emergency gate release on sleep are unchanged. After a stop,
+The six-hour charge limit and the emergency gate release on sleep
+are unchanged. After a stop,
 completion or unqualified reset on the pad, lift the board and let it run on battery
 for about five seconds before replacing it. The controller checks four
 consecutive battery samples after receiver loss to reject brief dropouts.
@@ -312,8 +312,15 @@ still checks both wired signals, the receiver, gate and cell before starting
 the usual probe. An ordinary reset on a powered pad cannot skip these checks.
 
 Use `host/hatsu-voltage.sh --wake` over Bluetooth to check `eligible=1`
-on battery. After placement, check `reset=0x00010000 marker=1 latch04=1
-accepted=1`, then use `--control` to confirm actual charging.
+on battery. After placement, `reset=0x00010000 marker=1 latch04=1` shows
+the charger interrupt was latched across System OFF. If Qi power is already
+good at the first check, `accepted=1` indicates the controller used the
+pre-sleep battery check. The interrupt can also arrive before steady power.
+In that case `accepted=0` is expected. The board arms again on battery
+and starts the probe when power arrives. The green pulse starts with the
+Qi checks and may require centering the board. Use `--control` to confirm
+the `charging` phase.
+
 Only the manual `hatsu-left-qi-wake` diagnostic image accepts the encrypted
 `--sleep-test` command once per boot while eligible. For 90 seconds it
 shortens the inactivity timeout to 30 seconds from the last input, so an
