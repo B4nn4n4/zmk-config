@@ -4,11 +4,19 @@ set -euo pipefail
 
 case "$#:${1-}" in
     0:) uuid=319219d2-ce0e-4ef0-9b1e-c2f31e8986be ;;
-    1:--charger) uuid=ec27a97a-0b27-4dee-897b-9162841f97b9 ;;
+    1:--charger|1:--pins|1:--wake) uuid=ec27a97a-0b27-4dee-897b-9162841f97b9 ;;
     1:--faults) uuid=4399354c-c656-4491-aa48-6ab6b8f9de77 ;;
     1:--p109) uuid=82a1058f-3ac8-4dcb-b50b-0a84fdfbd159 ;;
-    1:--control|1:--verify-stop|1:--charge|1:--stop) uuid=122b16e4-2904-40d1-973e-ab0d508967fd ;;
-    *) echo "Usage: $0 [--charger|--faults|--p109|--control|--verify-stop|--charge|--stop]" >&2; exit 2 ;;
+    1:--control|1:--verify-stop|1:--charge|1:--stop|1:--qi-test|1:--sleep-test) uuid=122b16e4-2904-40d1-973e-ab0d508967fd ;;
+    2:--limit-80)
+        uuid=122b16e4-2904-40d1-973e-ab0d508967fd
+        case "$2" in
+            default) policy=0 ;;
+            on) policy=1 ;;
+            off) policy=2 ;;
+            *) echo "Use --limit-80 on, off or default" >&2; exit 2 ;;
+        esac ;;
+    *) echo "Usage: $0 [--charger|--pins|--wake|--sleep-test|--faults|--p109|--control|--verify-stop|--charge|--stop|--qi-test|--limit-80 on|off|default]" >&2; exit 2 ;;
 esac
 path=$(busctl --system --json=short call org.bluez / \
     org.freedesktop.DBus.ObjectManager GetManagedObjects |
@@ -25,7 +33,8 @@ path=$(busctl --system --json=short call org.bluez / \
 read_bytes() {
     busctl --system --json=short call org.bluez "$path" \
         org.bluez.GattCharacteristic1 ReadValue 'a{sv}' 0 |
-        jq -er --argjson count "$1" '.data[0] | if type == "array" and length == $count and
+        jq -er --argjson count "$1" --argjson alt "${2:-$1}" '.data[0] |
+            if type == "array" and (length >= $count and length <= $alt) and
             all(.[]; type == "number" and . >= 0 and . <= 255 and . == floor)
             then join(" ") else error("Invalid Hatsu diagnostic response") end'
 }
@@ -46,16 +55,39 @@ if (( $# == 0 )); then
     exit 0
 fi
 
+# Save once, then poll only for the result of the asynchronous flash write.
+if [[ $1 == --limit-80 ]]; then
+    busctl --system call org.bluez "$path" org.bluez.GattCharacteristic1 \
+        WriteValue 'aya{sv}' 7 108 105 109 105 116 58 "$policy" 1 type s request
+    for _ in {1..15}; do
+        bytes=$(read_bytes 22)
+        flags=${bytes##* }
+        if (( !(flags & 16) )); then
+            if (( flags & 32 || (flags >> 1 & 3) != policy )); then
+                echo "Could not verify the saved charging policy" >&2
+                exit 1
+            fi
+            printf 'Saved 80%% limit policy: %s (effective=%d)\n' "$2" "$((flags & 1))"
+            exit 0
+        fi
+        sleep 0.2
+    done
+    echo "Save still pending. Check --control." >&2
+    exit 1
+fi
+
 # Reads never request a state change. Do not retry writes.
 case "$1" in
     --verify-stop) command_bytes=(6 118 101 114 105 102 121) ;;
     --charge) command_bytes=(6 99 104 97 114 103 101) ;;
+    --qi-test) command_bytes=(7 113 105 45 116 101 115 116) ;;
+    --sleep-test) command_bytes=(10 115 108 101 101 112 45 116 101 115 116) ;;
     --stop) command_bytes=(4 115 116 111 112) ;;
     --control)
-        bytes=$(read_bytes 20)
+        bytes=$(read_bytes 20 22)
         read -r mode reason high status power cfg input current preterm target timer history fault \
-            probe lo hi s0 s1 kicks valid <<< "$bytes"
-        states=(no-usb idle probing verifying ready charging stopping 'done' locked armed settling replug)
+            probe lo hi s0 s1 kicks valid source flags <<< "$bytes"
+        states=(no-usb idle probing verifying ready charging stopping 'done' locked armed settling replug qi-present qi-loss)
         reasons=(ok io pin power cell fault config phase timeout stalled)
         printf '%s %ds reason=%s P1.09=%d valid=%d' "${states[mode]:-unknown}" \
             "$((s0 + 256*s1))" "${reasons[reason]:-unknown}" "$high" "$valid"
@@ -63,6 +95,20 @@ case "$1" in
             printf ' %d mV REG08=%02X REG0A=%02X REG00-05=%02X/%02X/%02X/%02X/%02X/%02X' \
                 "$((lo + 256*hi))" "$status" "$power" "$input" "$cfg" "$current" \
                 "$preterm" "$target" "$timer"
+        fi
+        if [[ -n $source ]]; then
+            printf ' VBUS=%d P0.05=%d Qi-source=%d Qi-auto=%d' "$((source & 1))" \
+                "$((source >> 1 & 1))" "$((source >> 2 & 1))" "$((source >> 3 & 1))"
+            if (( source & 128 )); then
+                printf ' Qi-awake=%d idle=%d green80=%d' "$((source >> 4 & 1))" \
+                    "$((source >> 5 & 1))" "$((source >> 6 & 1))"
+            fi
+        fi
+        if [[ -n $flags ]]; then
+            policies=(default on off invalid)
+            printf ' limit80=%d policy=%s default=%d pending=%d save-error=%d capped=%d' \
+                "$((flags & 1))" "${policies[(flags >> 1) & 3]}" "$((flags >> 3 & 1))" \
+                "$((flags >> 4 & 1))" "$((flags >> 5 & 1))" "$((flags >> 6 & 1))"
         fi
         printf ' REG09 capture=%02X/%02X probe=%02X watchdog=%d\n' \
             "$history" "$fault" "$probe" "$kicks"
@@ -111,8 +157,43 @@ if [[ $1 == --faults ]]; then
     exit 1
 fi
 
-bytes=$(read_bytes 12)
-read -r result id status power r0 r1 r2 r3 r4 r5 r6 r7 <<< "$bytes"
+bytes=$(read_bytes 12 22)
+read -ra fields <<< "$bytes"
+if (( ${#fields[@]} != 12 && (${#fields[@]} != 22 ||
+    ((fields[12] != 81 || fields[13] > 31) && (fields[12] != 87 || fields[13] > 127))) )); then
+    echo "Invalid Hatsu charger extension" >&2
+    exit 1
+fi
+if [[ $1 == --wake ]]; then
+    if (( ${#fields[@]} != 22 || fields[12] != 87 )); then
+        echo "This build has no Qi wake report" >&2
+        exit 1
+    fi
+    flags=${fields[13]}
+    printf 'reset=0x%08X marker=%d latch04=%d accepted=%d P0.04=%d eligible=%d test-build=%d short=%d uptime=%ds\n' \
+        "$((fields[14] | fields[15]<<8 | fields[16]<<16 | fields[17]<<24))" \
+        "$((flags & 1))" "$((flags >> 1 & 1))" "$((flags >> 2 & 1))" "$((flags >> 3 & 1))" \
+        "$((flags >> 4 & 1))" "$((flags >> 5 & 1))" "$((flags >> 6 & 1))" \
+        "$((fields[18] | fields[19]<<8 | fields[20]<<16 | fields[21]<<24))"
+    exit 0
+fi
+if [[ $1 == --pins ]]; then
+    if (( ${#fields[@]} != 22 || fields[12] != 81 )); then
+        echo "This build has no Qi pin trace" >&2
+        exit 1
+    fi
+    flags=${fields[13]}
+    if (( (flags & 28) != 4 )); then
+        printf 'Pin trace inactive (setup/read error=%d noise limit=%d)\n' \
+            "$((flags >> 3 & 1))" "$((flags >> 4 & 1))" >&2
+        exit 1
+    fi
+    printf 'P0.04=%d edges=%d low_us=%d P0.25=%d edges=%d low_us=%d\n' \
+        "$((flags & 1))" "$((fields[14] + 256*fields[15]))" "$((fields[16] + 256*fields[17]))" \
+        "$((flags >> 1 & 1))" "$((fields[18] + 256*fields[19]))" "$((fields[20] + 256*fields[21]))"
+    exit 0
+fi
+read -r result id status power r0 r1 r2 r3 r4 r5 r6 r7 _ <<< "$bytes"
 case "$result" in
     1) ;;
     2) echo "Cannot read charger ID at 0x6B" >&2; exit 1 ;;

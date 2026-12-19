@@ -191,35 +191,51 @@ static uint32_t highest_layer_color(void) {
 }
 
 static enum indicator_state evaluate_state(void) {
-    if (activity_state != ZMK_ACTIVITY_ACTIVE) {
+    if (activity_state == ZMK_ACTIVITY_SLEEP) {
         return IND_STATE_OFF;
     }
 
-    if (k_uptime_get() < bat_show_until) {
+    const bool active = activity_state == ZMK_ACTIVITY_ACTIVE;
+    if (active && k_uptime_get() < bat_show_until) {
         return IND_STATE_BAT_BAR;
     }
 
-    uint8_t soc = zmk_battery_state_of_charge();
-
 #if LAYER_COLORS_ENABLED
-    layer_color = KEYMAP_LOCAL ? highest_layer_color() : remote_layer_color;
-    if (layer_color != 0) {
-        return IND_STATE_LAYER;
+    if (active) {
+        layer_color = KEYMAP_LOCAL ? highest_layer_color() : remote_layer_color;
+        if (layer_color != 0) {
+            return IND_STATE_LAYER;
+        }
     }
 #endif
 
+#if defined(CONFIG_HATSU_USB_CHARGER) && IS_ENABLED(CONFIG_ZMK_BATTERY_INDICATOR_CHARGING)
+    /* Qi pulses through the startup check and idle. The solid bar means
+     * the 80% threshold was reached, independently of charge termination. */
+    switch (hatsu_charge_display_get()) {
+    case HATSU_CHARGE_PULSE:
+        return IND_STATE_CHARGING;
+    case HATSU_CHARGE_GREEN:
+        return IND_STATE_FULL;
+    case HATSU_POWERED:
+        return IND_STATE_OFF;
+    case HATSU_ON_BATTERY:
+        break;
+    }
+#endif
+    if (!active)
+        return IND_STATE_OFF;
+
+    uint8_t soc = zmk_battery_state_of_charge();
     if (soc >= CONFIG_ZMK_BATTERY_INDICATOR_HIGH_THRESHOLD) {
         return IND_STATE_FULL;
     }
 
-#if IS_ENABLED(CONFIG_USB_DEVICE_STACK) && IS_ENABLED(CONFIG_ZMK_BATTERY_INDICATOR_CHARGING)
+#if IS_ENABLED(CONFIG_USB_DEVICE_STACK) && IS_ENABLED(CONFIG_ZMK_BATTERY_INDICATOR_CHARGING) && \
+    !defined(CONFIG_HATSU_USB_CHARGER)
     // Charging outranks low-batt red so the bar shows charge progress while plugged
     // in; unplug and a <20% cell goes back to solid red.
-#ifdef CONFIG_HATSU_USB_CHARGER
-    if (hatsu_charge_active()) {
-#else
     if (zmk_usb_is_powered()) {
-#endif
         return IND_STATE_CHARGING;
     }
 #endif
@@ -237,9 +253,13 @@ static bool state_needs_ticks(enum indicator_state state) {
 
 static void render(enum indicator_state state) {
     uint8_t soc = zmk_battery_state_of_charge();
+#ifdef CONFIG_HATSU_USB_CHARGER
+    if (state == IND_STATE_CHARGING)
+        soc = hatsu_charge_percent();
+#endif
     uint8_t bar_length = ((uint32_t)soc * NUM_RGB_LEDS) / 100;
 
-    if (soc > 0 && bar_length == 0) {
+    if ((soc > 0 || state == IND_STATE_CHARGING) && bar_length == 0) {
         bar_length = 1;
     }
 

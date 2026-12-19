@@ -10,6 +10,14 @@
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 #include <zmk/workqueue.h>
+#if defined(CONFIG_HATSU_QI_PIN_TRACE) || defined(CONFIG_HATSU_QI_WAKE)
+#include <string.h>
+#ifdef CONFIG_HATSU_QI_WAKE
+#include <zmk/hatsu_charger.h>
+#else
+#include "hatsu_qi_trace.h"
+#endif
+#endif
 #ifdef CONFIG_HATSU_P109_TEST
 #include <hal/nrf_power.h>
 #include <zmk/usb.h>
@@ -386,7 +394,22 @@ static ssize_t read_charger(struct bt_conn *conn, const struct bt_gatt_attr *att
     if (snapshot.result == UNSAMPLED || age_ms >= 2 * SAMPLE_SECONDS * 1000) {
         return BT_GATT_ERR(BT_ATT_ERR_UNLIKELY);
     }
+#if defined(CONFIG_HATSU_QI_PIN_TRACE) || defined(CONFIG_HATSU_QI_WAKE)
+    /* Preserve all handles and the original 12 bytes. The live GPIO suffix
+     * fits even the minimum ATT MTU and never performs a charger read. */
+    uint8_t value[sizeof(snapshot) + 10];
+    BUILD_ASSERT(sizeof(value) == 22);
+    memcpy(value, &snapshot, sizeof(snapshot));
+#ifdef CONFIG_HATSU_QI_WAKE
+    hatsu_qi_wake_report(value + sizeof(snapshot));
+#else
+    BUILD_ASSERT(HATSU_QI_TRACE_SIZE == 10);
+    hatsu_qi_trace_read(value + sizeof(snapshot));
+#endif
+    return bt_gatt_attr_read(conn, attr, buf, len, offset, value, sizeof(value));
+#else
     return bt_gatt_attr_read(conn, attr, buf, len, offset, &snapshot, sizeof(snapshot));
+#endif
 }
 
 #ifdef CONFIG_HATSU_P109_TEST
