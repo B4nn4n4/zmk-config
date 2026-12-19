@@ -34,10 +34,10 @@ CONFIG_ZMK_BOOT_MAGIC_KEY=y
 
 CONFIG_ZMK_BACKLIGHT_MAP=y
 
-# Stay awake while USB/charging is present so the host never deasserts VBUS;
-# deep sleep only happens when unplugged. Qi charging is not detected by ZMK
-# (zmk_usb_is_powered() is the only power source check) but Qi still charges
-# during deep sleep via the hardware receiver.
+# Stay awake while USB is present so the host never deasserts VBUS.
+# ZMK's sleep guard checks only zmk_usb_is_powered(). The left controller
+# detects the Qi receiver separately and releases the charge gate on the
+# sleep event before the MCU powers down and its timers stop.
 CONFIG_ZMK_SLEEP=y
 # Idle sleep timeout unified across boards (1h, same as Zen)
 CONFIG_ZMK_IDLE_SLEEP_TIMEOUT=3600000

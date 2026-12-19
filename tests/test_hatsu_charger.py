@@ -75,8 +75,9 @@ esac
         frame = [12, 0, 1] + [0] * 17
         result = self.read(frame + [4], "--control")
         self.assertIn("qi-present", result.stdout)
-        self.assertIn("VBUS=0 P0.05=0 Qi-test-source=1", result.stdout)
-        self.assertNotIn("Qi-test-source", self.read(frame, "--control").stdout)
+        self.assertIn("VBUS=0 P0.05=0 Qi-source=1 Qi-auto=0", result.stdout)
+        self.assertIn("Qi-source=1 Qi-auto=1", self.read(frame + [12], "--control").stdout)
+        self.assertNotIn("Qi-source", self.read(frame, "--control").stdout)
         self.assertNotEqual(self.read(frame + [4, 0], "--control").returncode, 0)
         self.assertIn("WriteValue aya{sv} 7 113 105 45 116 101 115 116",
                       self.read([], "--qi-test").stdout)

@@ -42,7 +42,7 @@ class BuildWorkflowsTest(unittest.TestCase):
         self.assertEqual(standard[0]["snippet"], "studio-rpc-usb-uart")
         args = standard[0]["cmake-args"].split()
         for flag in ("HATSU_BLE_VOLTAGE_DEBUG=y", "HATSU_USB_CHARGER=y",
-                     "HATSU_USB_AUTO_CHARGE=y", "USB_MAX_POWER=250",
+                     "HATSU_USB_AUTO_CHARGE=y", "HATSU_QI_AUTO_CHARGE=y", "USB_MAX_POWER=250",
                      "ZMK_LOW_PRIORITY_THREAD_STACK_SIZE=2048"):
             self.assertIn("-DCONFIG_" + flag, args)
         self.assertNotIn("-DCONFIG_ZMK_USB_LOGGING=y", args)
@@ -51,6 +51,7 @@ class BuildWorkflowsTest(unittest.TestCase):
             self.assertNotIn("HATSU_P109_TEST", flags)
             if image != standard[0]:
                 self.assertNotIn("HATSU_USB_", flags)
+                self.assertNotIn("HATSU_QI_", flags)
                 self.assertNotIn("HATSU_BLE_VOLTAGE_DEBUG", flags)
 
     def test_board_only_changes(self):

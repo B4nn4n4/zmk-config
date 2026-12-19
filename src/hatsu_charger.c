@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* Left Hatsu, SGM41511, configured USB host or supervised Qi test. The pin must never float:
+/* Left Hatsu, SGM41511, configured USB host or detected Qi input. The pin must never float:
  * on this board with P1.09 disconnected the charger restarted at watchdog expiry.
  * Keep a weak pull-up on the line and sink it only under a short renewable timer.
  */
@@ -18,7 +18,8 @@
 #include <zephyr/bluetooth/conn.h>
 #include <zephyr/sys/atomic.h>
 #include <zmk/workqueue.h>
-#ifdef CONFIG_HATSU_QI_TEST
+#if defined(CONFIG_HATSU_QI_TEST) || defined(CONFIG_HATSU_QI_AUTO_CHARGE)
+#define HATSU_HAS_QI
 #include <zmk/activity.h>
 #include <zmk/events/activity_state_changed.h>
 #endif
@@ -43,11 +44,16 @@ ZMK_EVENT_IMPL(hatsu_charge_changed);
 #define INHIBIT 0x0a     /* REG01. Default VSYS, CHG_CONFIG and OTG both off. */
 #define ENABLE (INHIBIT | CHARGE_ENABLE)
 #define CHECK_HOLD_MS 55000
-#define USB_SETTLE_MS 2000
+#define SOURCE_SETTLE_MS 2000
 #define RECHARGE_MV 4108 /* REG04 0x58, VREG minus the 100 mV recharge threshold. */
 #define SESSION_MS (6LL * 60 * 60 * 1000)
 
 static const bool automatic = IS_ENABLED(CONFIG_HATSU_USB_AUTO_CHARGE);
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+static const bool auto_qi = true;
+#else
+static const bool auto_qi = false;
+#endif
 static const struct device *const gauge = DEVICE_DT_GET(DT_CHOSEN(zmk_battery));
 static const struct device *const bus = DEVICE_DT_GET(DT_BUS(DT_CHOSEN(zmk_battery)));
 
@@ -90,25 +96,29 @@ static bool configured(void) {
     return vbus() && zmk_usb_is_hid_ready() && zmk_usb_get_status() != USB_DC_SUSPEND;
 }
 
-#ifdef CONFIG_HATSU_QI_TEST
+#ifdef HATSU_HAS_QI
 /* R1.00.26's usb_interrupt_handler reads P0.05. Observe it as an input
  * only. PSEL on the SGM41511 cannot distinguish USB from the receiver. */
 #define USB_SENSE 5
 /* Leave room for the last 2.5 s gate lease inside the two-minute limit. */
 #define QI_SESSION_MS 117000
 static atomic_t qi_session;
+/* Require several battery-only ticks after losing the receiver so a short
+ * dropout on the pad cannot restart a completed or stopped session. */
+#define REARM_SAMPLES 4
+static uint8_t battery_samples_needed;
 static bool cable_pin(void) { return (NRF_P0->IN & BIT(USB_SENSE)) != 0; }
 static bool wireless_only(void) {
     return !vbus() && !cable_pin() && zmk_activity_get_state() != ZMK_ACTIVITY_SLEEP;
 }
-static bool testing_qi(void) { return atomic_get(&qi_session) != 0; }
+static bool qi_selected(void) { return atomic_get(&qi_session) != 0; }
 #else
-static bool testing_qi(void) { return false; }
+static bool qi_selected(void) { return false; }
 #endif
 
 static bool source_ready(void) {
-#ifdef CONFIG_HATSU_QI_TEST
-    if (testing_qi())
+#ifdef HATSU_HAS_QI
+    if (qi_selected())
         return wireless_only();
 #endif
     return configured();
@@ -117,7 +127,7 @@ static bool source_ready(void) {
 static int init_gate(void) {
     pin_off();
     NRF_P1->OUTCLR = BIT(PIN);
-#ifdef CONFIG_HATSU_QI_TEST
+#ifdef HATSU_HAS_QI
     NRF_P0->PIN_CNF[USB_SENSE] = 0; /* Connected input, no pull or drive. */
 #endif
     return 0;
@@ -281,30 +291,44 @@ static void stop_session(void) {
     transition(STOPPING);
 }
 
-/* Only a sample taken on battery can arm an automatic start. A boot with
- * USB attached, suspend/resume and re-enumeration cannot undo a stop. Do
- * not poll the charger continuously on battery or infer USB from Qi. */
-static void arm_on_battery(void) {
-    if (!automatic || live.mode != NO_USB || !pin_high() || atomic_get(&expired))
-        return;
-#ifdef CONFIG_HATSU_QI_TEST
+static bool battery_only(void) {
+    if (!pin_high())
+        return false;
+#ifdef HATSU_HAS_QI
     if (!wireless_only())
-        return;
+        return false;
 #endif
 
     uint16_t mv = millivolts();
     uint8_t power, status;
-    if (mv < 3100 || mv >= RECHARGE_MV || !identified() || !read_reg(10, &power) ||
-        !read_reg(8, &status) || (power & BIT(7)) || (status & 0xfc) || vbus())
+    return mv >= 3100 && mv < RECHARGE_MV && identified() && read_reg(10, &power) &&
+           read_reg(8, &status) && !(power & BIT(7)) && !(status & 0xfc) && !vbus();
+}
+
+/* Only a sample taken on battery can arm an automatic start. A boot with
+ * USB attached, suspend/resume and re-enumeration cannot undo a stop. */
+static void arm_on_battery(void) {
+    if (!automatic || live.mode != NO_USB || atomic_get(&expired))
         return;
+    if (!battery_only()) {
+#ifdef HATSU_HAS_QI
+        if (battery_samples_needed)
+            battery_samples_needed = REARM_SAMPLES;
+#endif
+        return;
+    }
+#ifdef HATSU_HAS_QI
+    if (battery_samples_needed && --battery_samples_needed)
+        return;
+#endif
 
     live.probe_phase = 0;
     live.kicks = 0;
     transition(ARMED);
 }
 
-#ifdef CONFIG_HATSU_QI_TEST
-/* Only a new input after a battery-only sample can offer the test. A
+#ifdef HATSU_HAS_QI
+/* Only a new input after a battery-only sample can select Qi. A
  * missing USB configuration alone could also be a wall charger or suspend. */
 static void check_receiver(void) {
     uint8_t power;
@@ -313,16 +337,27 @@ static void check_receiver(void) {
         (live.status & 0xe6) == 0x44 && (live.power & 0xc4) == 0x80) {
         atomic_set(&qi_session, 1);
         transition(QI_PRESENT);
+        return;
     }
 
-    if (!testing_qi())
+    if (!qi_selected())
         return;
-    if (wireless_only() && read_reg(10, &power) && (power & BIT(7)))
-        return;
+    if (wireless_only()) {
+        if (!read_reg(10, &power)) {
+            disarm();
+            atomic_set(&qi_session, 0);
+            fail(IO);
+            return;
+        }
+        if (power & BIT(7))
+            return;
+    }
 
     /* Stop before switching sources. Never carry a Qi request into USB. */
     disarm();
     atomic_set(&qi_session, 0);
+    if (auto_qi)
+        battery_samples_needed = REARM_SAMPLES;
     if (live.mode != LOCKED) {
         if (!identified() || !set_reg(1, INHIBIT) || !set_reg(0, IDLE_BUDGET))
             fail(IO);
@@ -334,11 +369,11 @@ static void check_receiver(void) {
 
 static void tick(void) {
     enum command cmd = atomic_set(&request, NONE);
-#ifdef CONFIG_HATSU_QI_TEST
+#ifdef HATSU_HAS_QI
     check_receiver();
 #endif
     int64_t elapsed = k_uptime_get() - entered;
-    if (!vbus() && !testing_qi()) {
+    if (!vbus() && !qi_selected()) {
         disarm();
         live.valid = 0;
         if (live.mode != NO_USB && live.mode != LOCKED && live.mode != ARMED) {
@@ -389,11 +424,12 @@ static void tick(void) {
     const int phase = PHASE(live.status);
     if (live.mode == NO_USB || live.mode == ARMED || live.mode == QI_PRESENT) {
         if (live.mode == QI_PRESENT) {
-            if (phase || health() != OK) {
-                fail(phase ? PHASE_ERROR : health());
+            enum reason error = health();
+            if (phase || error != OK) {
+                fail(phase ? PHASE_ERROR : error);
                 return;
             }
-            if (cmd != TEST_QI)
+            if (!auto_qi && cmd != TEST_QI)
                 return;
         }
         if (!set_reg(1, INHIBIT) || !set_reg(0, IDLE_BUDGET)) {
@@ -408,7 +444,8 @@ static void tick(void) {
         }
         return;
     }
-    if (automatic && ((live.mode == SETTLING && elapsed >= USB_SETTLE_MS) || live.mode == READY)) {
+    if (automatic &&
+        ((live.mode == SETTLING && elapsed >= SOURCE_SETTLE_MS) || live.mode == READY)) {
         if (sys_get_le16(live.mv) >= RECHARGE_MV) {
             stop_session();
             return;
@@ -464,7 +501,7 @@ static void tick(void) {
             return;
         }
 #ifdef CONFIG_HATSU_QI_TEST
-        if (testing_qi() && k_uptime_get() - entered >= QI_SESSION_MS) {
+        if (qi_selected() && k_uptime_get() - entered >= QI_SESSION_MS) {
             stop_session();
             return;
         }
@@ -517,7 +554,7 @@ static void poll_charge(struct k_work *work) {
     published_at = now;
     k_spin_unlock(&lock, key);
 
-    bool active = live.valid && (vbus() || testing_qi()) &&
+    bool active = live.valid && (vbus() || qi_selected()) &&
                   (PHASE(live.status) == 1 || PHASE(live.status) == 2);
     if (atomic_set(&charging, active) != active) {
         raise_hatsu_charge_changed((struct hatsu_charge_changed){.active = active});
@@ -536,10 +573,11 @@ static ssize_t read_control(struct bt_conn *conn, const struct bt_gatt_attr *att
     k_spin_unlock(&lock, key);
     if (age >= 2500)
         return BT_GATT_ERR(BT_ATT_ERR_UNLIKELY);
-#ifdef CONFIG_HATSU_QI_TEST
+#ifdef HATSU_HAS_QI
     uint8_t response[sizeof(snapshot) + 1];
     memcpy(response, &snapshot, sizeof(snapshot));
-    response[sizeof(snapshot)] = vbus() | (cable_pin() << 1) | (testing_qi() << 2);
+    response[sizeof(snapshot)] =
+        vbus() | (cable_pin() << 1) | (qi_selected() << 2) | (auto_qi << 3);
     return bt_gatt_attr_read(conn, attr, buf, len, offset, response, sizeof(response));
 #else
     return bt_gatt_attr_read(conn, attr, buf, len, offset, &snapshot, sizeof(snapshot));
@@ -551,9 +589,9 @@ static void request_stop(void) {
     pin_off();
 }
 
-/* Automatic USB operation is independent of the Bluetooth supervisor. */
+/* Only the manual modes depend on a Bluetooth supervisor. */
 static void disconnected(struct bt_conn *conn, uint8_t reason) {
-    if ((!automatic || testing_qi()) && atomic_get(&session_active))
+    if ((!automatic || (qi_selected() && !auto_qi)) && atomic_get(&session_active))
         request_stop();
 }
 BT_CONN_CB_DEFINE(charger_connections) = {.disconnected = disconnected};
@@ -565,7 +603,7 @@ static int usb_event(const zmk_event_t *event) {
 }
 ZMK_LISTENER(hatsu_usb_gate, usb_event);
 ZMK_SUBSCRIPTION(hatsu_usb_gate, zmk_usb_conn_state_changed);
-#ifdef CONFIG_HATSU_QI_TEST
+#ifdef HATSU_HAS_QI
 ZMK_SUBSCRIPTION(hatsu_usb_gate, zmk_activity_state_changed);
 #endif
 
@@ -580,7 +618,7 @@ static ssize_t write_control(struct bt_conn *conn, const struct bt_gatt_attr *at
     enum command cmd = NONE;
     enum mode required = IDLE;
 #ifdef CONFIG_HATSU_QI_TEST
-    if (len == 7 && !memcmp(buf, "qi-test", 7) && testing_qi() && wireless_only()) {
+    if (len == 7 && !memcmp(buf, "qi-test", 7) && qi_selected() && wireless_only()) {
         cmd = TEST_QI;
         required = QI_PRESENT;
     }
