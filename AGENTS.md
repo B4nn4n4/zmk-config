@@ -54,8 +54,8 @@ no local toolchain here.
 - `src/` — backlight-map (custom `zmk_backlight_*` impl), battery_indicator, behaviors.
   Battery indicator doubles as the layer RGB display: per-layer colors live in a
   top-level `layer_colors` node in the keymap (`compatible = "zmk,layer-colors"`, one
-  uint32 per layer index — node names are offset by one, `layer_N` = index N-1;
-  system(4)=blue, reserved/default=0), selected via `chosen { zmk,layer-colors =
+  uint32 per layer index, `layer_N` = index N, SYSTEM(3)=blue,
+  QWERTY(0)=dark), selected via `chosen { zmk,layer-colors =
   &layer_colors; }`. Layer state exists only on the central; peripherals receive the
   active color through the `lc` relay behavior (see gotchas below). Indicator states,
   ascending precedence: dark < low-batt red (unplugged only) < charging pulse < full

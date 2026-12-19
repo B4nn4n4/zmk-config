@@ -67,13 +67,12 @@ Umlaut combos (<code>config/combos/umlauts.dtsi</code>, shared by all three boar
 <script>
 function K(t,h,c){ return {t:t,h:h||"",c:c||""}; }
 const NONE = K("∅","","none"), TRANS = K("▽","","trans");
-const LAYER_COLORS = {qwerty:"#FFFFFF", num:"#00FFFF", raise:"#FF8000", system:"#0000FF", gaming:"#00FF88", fusion:"#FF00FF"};
+const LAYER_COLORS = {num:"#00FFFF", raise:"#FF8000", system:"#0000FF", gaming:"#00FF88", fusion:"#FF00FF"};
 const LAYER_META = {
- colemak: {label:"Colemak (default base)", desc:"Default on boot. Base-flip chord or SYSTEM selector switches to QWERTY (runtime only)."},
- qwerty: {label:"QWERTY (toggle base)", desc:"Same geometry, QWERTY legends. Reboot returns to Colemak."},
+ qwerty: {label:"QWERTY (default base)", desc:"Home row modifiers are active on boot."},
  num: {label:"LOWER / NUM", desc:"F-keys row + numbers on homerow (hold-tap mods kept)."},
  raise: {label:"RAISE / NAV", desc:"Arrows/media/BT + toggles into GAMING and FUSION."},
- system: {label:"SYSTEM", desc:"Bluetooth controls and base selectors."},
+ system: {label:"SYSTEM", desc:"Bluetooth controls."},
  mouse: {label:"MOUSE", desc:"Trackball buttons and scroll controls."},
  gaming: {label:"GAMING", desc:"Gaming layout without home row modifiers."},
  fusion: {label:"FUSION", desc:"QWERTY with home row modifiers."},
@@ -81,19 +80,11 @@ const LAYER_META = {
 const TRACTYL_HINTS = {
  num:" Hold for vertical scrolling.",
  raise:" Bootloader and reset are on this layer. Hold for horizontal scrolling, including while LOWER is held.",
- gaming:" Press Space + Enter together to return to Colemak.",
- fusion:" Tap A for A or hold for middle click. Press Space + Enter together to return to Colemak.",
+ gaming:" Press Space + Enter together to return to QWERTY.",
+ fusion:" Tap A for A or hold for middle click. Press Space + Enter together to return to QWERTY.",
 };
 // ── HATSU (52) ──
 const HATSU = {
- colemak: [
-  K("ESC"),K("Q"),K("W"),K("F"),K("P"),K("G"),K("J"),K("L"),K("U"),K("Y"),K(";"),NONE,
-  NONE,K("A","⇧ hold","hold"),K("R","⌥ hold","hold"),K("S","⌘ hold","hold"),K("T","⌃ hold","hold"),K("D"),K("H"),K("N","⌃ hold","hold"),K("E","⌘ hold","hold"),K("I","⌥ hold","hold"),K("O","⇧ hold","hold"),NONE,
-  K("\\"),K("Z"),K("X"),K("C"),K("V"),K("B"),K("K"),K("M"),K(","),K("."),K("/"),NONE,
-  NONE,NONE,K("["),K("]"),
-  K("Space","hold LOWER","lt"),NONE,K("Bksp","hold RAISE","lt"),K("Enter","hold SYSTEM","lt"),
-  NONE,NONE,NONE,NONE,
-  K("SYSTEM","mo","mo"),K("RAISE","mo","mo"),NONE,K("SYSTEM","mo","mo")],
  qwerty: [
   K("ESC"),K("Q"),K("W"),K("E"),K("R"),K("T"),K("Y"),K("U"),K("I"),K("O"),K("P"),NONE,
   NONE,K("A","⇧ hold","hold"),K("S","⌥ hold","hold"),K("D","⌘ hold","hold"),K("F","⌃ hold","hold"),K("G"),K("H"),K("J","⌃ hold","hold"),K("K","⌘ hold","hold"),K("L","⌥ hold","hold"),K(";","⇧ hold","hold"),NONE,
@@ -108,48 +99,40 @@ const HATSU = {
   NONE,K("\\"),K("'"),NONE,NONE,NONE,NONE,K("["),K("]"),K("-"),K("="),NONE,
   TRANS,TRANS,TRANS,TRANS, TRANS,TRANS,TRANS,TRANS, TRANS,TRANS,TRANS,TRANS, TRANS,TRANS,TRANS,TRANS],
  raise: [
-  NONE,K("ESC"),K("Home"),K("Up"),K("End"),NONE,K("BOOTL","","sys"),K("tog 5","GAMING","mo"),K("tog 6","FUSION","mo"),NONE,K("Del"),NONE,
+  NONE,K("ESC"),K("Home"),K("Up"),K("End"),NONE,K("BOOTL","","sys"),K("tog 4","GAMING","mo"),K("tog 5","FUSION","mo"),NONE,K("Del"),NONE,
   NONE,K("Tab"),K("←"),K("↓"),K("→"),NONE,NONE,K("LCtrl"),K("LGui"),K("LAlt"),K("Menu","⇧ hold","hold"),NONE,
   NONE,NONE,K("⏮"),K("⏯"),K("⏭"),NONE,K("sys_reset","","sys"),K("BT 1","BT_SEL 0","sys"),K("BT 2","BT_SEL 1","sys"),K("BT 3","BT_SEL 2","sys"),K("BT 4","BT_SEL 3","sys"),K("BT_CLR","","sys"),
   TRANS,TRANS,TRANS,TRANS, TRANS,TRANS,TRANS,TRANS, TRANS,TRANS,TRANS,TRANS, TRANS,TRANS,TRANS,TRANS],
  system: [
   K("BL_TOG","","sys"),K("BAT","","sys"),K("sys_reset","","sys"),K("BOOTL","","sys"),K("BT_CLR","","sys"),K("Unlock","Studio","sys"),TRANS,K("BT_CLR","","sys"),K("BOOTL","","sys"),K("sys_reset","","sys"),K("BAT","","sys"),K("BL_TOG","","sys"),
-  K("BT_NXT","","sys"),K("TO 1","→QWERTY","to"),K("TO 0","→Colemak","to"),TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,
+  K("BT_NXT","","sys"),TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,
   K("BT_PRV","","sys"),TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,
   TRANS,TRANS,TRANS,TRANS, TRANS,TRANS,TRANS,TRANS, TRANS,TRANS,TRANS,TRANS, TRANS,TRANS,TRANS,TRANS],
  gaming: [
   NONE,K("ESC"),K("Q"),K("W"),K("E"),K("R"),K("Y"),K("U"),K("I"),K("O"),K("P"),NONE,
   NONE,K("Tab"),K("A"),K("S"),K("D"),K("F"),K("H"),K("J"),K("K"),K("L"),K(";"),NONE,
   NONE,NONE,K("Z"),K("X"),K("C"),K("V"),K("N"),K("M"),K(","),K("."),K("/"),NONE,
-  TRANS,TRANS,TRANS,TRANS, TRANS,TRANS,TRANS,TRANS, TRANS,TRANS,TRANS,TRANS, TRANS,TRANS,K("TO 0","→colemak","mo"),TRANS],
+  TRANS,TRANS,TRANS,TRANS, TRANS,TRANS,TRANS,TRANS, TRANS,TRANS,TRANS,TRANS, TRANS,TRANS,K("TO 0","→QWERTY","mo"),TRANS],
  fusion: [
   NONE,K("Q"),K("W"),K("E"),K("R"),K("T"),K("Y"),K("U"),K("I"),K("O"),K("P"),NONE,
   NONE,K("A","⇧ hold","hold"),K("S","⌥ hold","hold"),K("D","⌘ hold","hold"),K("F","⌃ hold","hold"),K("G"),K("H"),K("J","⌃ hold","hold"),K("K","⌘ hold","hold"),K("L","⌥ hold","hold"),K(";","⇧ hold","hold"),NONE,
   NONE,K("Z"),K("X"),K("C"),K("V"),K("B"),K("N"),K("M"),K(","),K("."),K("/"),NONE,
   NONE,NONE,K("["),K("]"),
-  K("Space","hold LOWER","lt"),K("TO 0","→Colemak","to"),K("Bksp","hold RAISE","lt"),K("Enter","hold SYSTEM","lt"),
+  K("Space","hold LOWER","lt"),K("TO 0","→QWERTY","to"),K("Bksp","hold RAISE","lt"),K("Enter","hold SYSTEM","lt"),
   NONE,NONE,NONE,NONE,
   K("SYSTEM","mo","mo"),K("RAISE","mo","mo"),NONE,K("SYSTEM","mo","mo")]
 };
 const HATSU_COMBOS = [
  {name:"combo_esc", keys:[0,1], out:"ESC", timeout:"50 ms", note:"top-left two keys"},
- {name:"combo_base_flip", keys:[1,10], out:"&tog BASE_QWERTY (flip-flop)", timeout:"50 ms", note:"Q + ; — toggles Colemak ↔ QWERTY"},
- {name:"combo_bootload", keys:[44,47], out:"&bootl (UF2)", timeout:"50 ms", note:"hidden thumb chord (both ∅ on base layers)"},
- {name:"combo_sysreset", keys:[45,46], out:"&sys_reset", timeout:"50 ms", note:"hidden thumb chord (both ∅ on base layers)"},
- {name:"combo_ae", keys:[26,13], out:"ä — &kp RA(Q)", timeout:"40 ms", note:"X + A · both bases · 40 ms because “ax” is a real bigram"},
- {name:"combo_ss", keys:[26,25], out:"ß — &kp RA(S)", timeout:"50 ms", note:"X + Z · both bases · Z not S (“sz”); QWERTY S is same finger as X"},
- {name:"combo_oe_cm", keys:[26,22], out:"ö — &kp RA(P)", timeout:"50 ms", note:"X + O · Colemak only · O is the right ⇧, hold it a beat before chording"},
- {name:"combo_ue_cm", keys:[26,8], out:"ü — &kp RA(Y)", timeout:"50 ms", note:"X + U · Colemak only"},
- {name:"combo_oe_qw", layer:1, keys:[26,9], out:"ö — &kp RA(P)", timeout:"50 ms", note:"X + O · QWERTY + FUSION only"},
- {name:"combo_ue_qw", layer:1, keys:[26,7], out:"ü — &kp RA(Y)", timeout:"50 ms", note:"X + U · QWERTY + FUSION only"}
+ {name:"combo_bootload", keys:[44,47], out:"&bootl (UF2)", timeout:"50 ms", note:"hidden thumb chord (both ∅ on QWERTY)"},
+ {name:"combo_sysreset", keys:[45,46], out:"&sys_reset", timeout:"50 ms", note:"hidden thumb chord (both ∅ on QWERTY)"},
+ {name:"combo_ae", keys:[26,13], out:"ä — &kp RA(Q)", timeout:"40 ms", note:"X + A · QWERTY + FUSION · 40 ms because “ax” is a real bigram"},
+ {name:"combo_ss", keys:[26,25], out:"ß — &kp RA(S)", timeout:"50 ms", note:"X + Z · QWERTY + FUSION · Z not S (“sz”); QWERTY S is same finger as X"},
+ {name:"combo_oe_qw", keys:[26,9], out:"ö — &kp RA(P)", timeout:"50 ms", note:"X + O · QWERTY + FUSION only"},
+ {name:"combo_ue_qw", keys:[26,7], out:"ü — &kp RA(Y)", timeout:"50 ms", note:"X + U · QWERTY + FUSION only"}
 ];
 // ── ZEN (42: 3×12 + 6 thumbs) ──
 const ZEN = {
- colemak: [
-  NONE,K("Q"),K("W"),K("F"),K("P"),K("G"),K("J"),K("L"),K("U"),K("Y"),K(";"),NONE,
-  NONE,K("A","⇧ hold","hold"),K("R","⌥ hold","hold"),K("S","⌘ hold","hold"),K("T","⌃ hold","hold"),K("D"),K("H"),K("N","⌃ hold","hold"),K("E","⌘ hold","hold"),K("I","⌥ hold","hold"),K("O","⇧ hold","hold"),NONE,
-  NONE,K("Z"),K("X"),K("C"),K("V"),K("B"),K("K"),K("M"),K(","),K("."),K("/"),NONE,
-  NONE,NONE,K("Space","hold LOWER","lt"),K("Bksp","hold RAISE","lt"),K("Enter"),K("SYSTEM","mo","mo")],
  qwerty: [
   NONE,K("Q"),K("W"),K("E"),K("R"),K("T"),K("Y"),K("U"),K("I"),K("O"),K("P"),NONE,
   NONE,K("A","⇧ hold","hold"),K("S","⌥ hold","hold"),K("D","⌘ hold","hold"),K("F","⌃ hold","hold"),K("G"),K("H"),K("J","⌃ hold","hold"),K("K","⌘ hold","hold"),K("L","⌥ hold","hold"),K(";","⇧ hold","hold"),NONE,
@@ -161,12 +144,12 @@ const ZEN = {
   NONE,K("\\"),K("'"),NONE,NONE,NONE,NONE,K("["),K("]"),K("-"),K("="),NONE,
   NONE,NONE,NONE,K("Bksp"),NONE,NONE],
  raise: [
-  NONE,K("ESC"),K("Home"),K("Up"),K("End"),K("+"),K("tog 5","GAMING","mo"),K("tog 6","FUSION","mo"),NONE,NONE,K("Del"),NONE,
+  NONE,K("ESC"),K("Home"),K("Up"),K("End"),K("+"),K("tog 4","GAMING","mo"),K("tog 5","FUSION","mo"),NONE,NONE,K("Del"),NONE,
   NONE,K("Tab"),K("←"),K("↓"),K("→"),K("-"),NONE,K("LCtrl"),K("LGui"),K("LAlt"),K("Menu","⇧ hold","hold"),NONE,
   NONE,NONE,K("⏮"),K("⏯"),K("⏭"),NONE,NONE,K("BT 1","BT_SEL 0","sys"),K("BT 2","BT_SEL 1","sys"),K("BT 3","BT_SEL 2","sys"),K("BT 4","BT_SEL 3","sys"),K("BT_CLR","","sys"),
   NONE,NONE,K("Space"),NONE,NONE,NONE],
  system: [
-  NONE,K("BT_CLR","","sys"),K("TO 0","→Colemak","to"),K("TO 1","→QWERTY","to"),K("⏻ BL","bootloader","sys"),K("sys_reset","","sys"),NONE,NONE,NONE,NONE,K("BT_CLR","","sys"),NONE,
+  NONE,K("BT_CLR","","sys"),TRANS,TRANS,K("⏻ BL","bootloader","sys"),K("sys_reset","","sys"),NONE,NONE,NONE,NONE,K("BT_CLR","","sys"),NONE,
   NONE,K("BT_NXT","","sys"),TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,NONE,
   NONE,K("BT_PRV","","sys"),TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,NONE,
   TRANS,TRANS,TRANS,TRANS,TRANS,TRANS],
@@ -174,32 +157,24 @@ const ZEN = {
   NONE,K("ESC"),K("Q"),K("W"),K("E"),K("R"),K("Y"),K("U"),K("I"),K("O"),K("P"),NONE,
   NONE,K("Tab"),K("A"),K("S"),K("D"),K("F"),K("H"),K("J"),K("K"),K("L"),K(";"),NONE,
   NONE,NONE,K("Z"),K("X"),K("C"),K("V"),K("N"),K("M"),K(","),K("."),K("/"),NONE,
-  TRANS,TRANS,TRANS,TRANS,K("TO 0","→colemak","mo"),TRANS],
+  TRANS,TRANS,TRANS,TRANS,K("TO 0","→QWERTY","mo"),TRANS],
  fusion: [
   NONE,K("Q"),K("W"),K("E"),K("R"),K("T"),K("Y"),K("U"),K("I"),K("O"),K("P"),NONE,
   NONE,K("A","⇧ hold","hold"),K("S","⌥ hold","hold"),K("D","⌘ hold","hold"),K("F","⌃ hold","hold"),K("G"),K("H"),K("J","⌃ hold","hold"),K("K","⌘ hold","hold"),K("L","⌥ hold","hold"),K(";","⇧ hold","hold"),NONE,
   NONE,K("Z"),K("X"),K("C"),K("V"),K("B"),K("N"),K("M"),K(","),K("."),K("/"),NONE,
-  NONE,NONE,K("Space","hold LOWER","lt"),K("Bksp","hold RAISE","lt"),K("Enter"),K("TO 0","→Colemak","to")]
+  NONE,NONE,K("Space","hold LOWER","lt"),K("Bksp","hold RAISE","lt"),K("Enter"),K("TO 0","→QWERTY","to")]
 };
 const ZEN_COMBOS = [
  {name:"combo_esc", keys:[1,2], out:"ESC", timeout:"50 ms", note:"Q + W"},
- {name:"combo_base_flip", keys:[1,10], out:"&tog BASE_QWERTY (flip-flop)", timeout:"50 ms", note:"Q + ; — toggles Colemak ↔ QWERTY"},
  {name:"combo_bootload", keys:[0,11], out:"&bootloader", timeout:"50 ms", note:"outer top-row ∅ pair"},
  {name:"combo_sysreset", keys:[12,23], out:"&sys_reset", timeout:"50 ms", note:"outer homerow ∅ pair"},
- {name:"combo_ae", keys:[26,13], out:"ä — &kp RA(Q)", timeout:"40 ms", note:"X + A · both bases · 40 ms because “ax” is a real bigram"},
- {name:"combo_ss", keys:[26,25], out:"ß — &kp RA(S)", timeout:"50 ms", note:"X + Z · both bases · Z not S (“sz”); QWERTY S is same finger as X"},
- {name:"combo_oe_cm", keys:[26,22], out:"ö — &kp RA(P)", timeout:"50 ms", note:"X + O · Colemak only · O is the right ⇧, hold it a beat before chording"},
- {name:"combo_ue_cm", keys:[26,8], out:"ü — &kp RA(Y)", timeout:"50 ms", note:"X + U · Colemak only"},
- {name:"combo_oe_qw", layer:1, keys:[26,9], out:"ö — &kp RA(P)", timeout:"50 ms", note:"X + O · QWERTY + FUSION only"},
- {name:"combo_ue_qw", layer:1, keys:[26,7], out:"ü — &kp RA(Y)", timeout:"50 ms", note:"X + U · QWERTY + FUSION only"}
+ {name:"combo_ae", keys:[26,13], out:"ä — &kp RA(Q)", timeout:"40 ms", note:"X + A · QWERTY + FUSION · 40 ms because “ax” is a real bigram"},
+ {name:"combo_ss", keys:[26,25], out:"ß — &kp RA(S)", timeout:"50 ms", note:"X + Z · QWERTY + FUSION · Z not S (“sz”); QWERTY S is same finger as X"},
+ {name:"combo_oe_qw", keys:[26,9], out:"ö — &kp RA(P)", timeout:"50 ms", note:"X + O · QWERTY + FUSION only"},
+ {name:"combo_ue_qw", keys:[26,7], out:"ü — &kp RA(Y)", timeout:"50 ms", note:"X + U · QWERTY + FUSION only"}
 ];
 // ── TRACTYL (33: 3×10 + 3 thumbs; see tracktyl.dtsi transform) ──
 const TRACTYL = {
- colemak: [
-  K("Q"),K("W"),K("F"),K("P"),K("G"),K("J"),K("L"),K("U"),K("Y"),K(";"),
-  K("A","⇧ hold","hold"),K("R","⌥ hold","hold"),K("S","⌘ hold","hold"),K("T","⌃ hold","hold"),K("D"),K("H"),K("N","⌃ hold","hold"),K("E","⌘ hold","hold"),K("I","⌥ hold","hold"),K("O","⇧ hold","hold"),
-  K("Z"),K("X"),K("C"),K("V"),K("B"),K("K"),K("M"),K(","),K("."),K("/"),
-  K("Space","hold LOWER","lt"),K("Bksp","hold RAISE","lt"),K("Enter","hold SYSTEM","lt")],
  qwerty: [
   K("Q"),K("W"),K("E"),K("R"),K("T"),K("Y"),K("U"),K("I"),K("O"),K("P"),
   K("A","⇧ hold","hold"),K("S","⌥ hold","hold"),K("D","⌘ hold","hold"),K("F","⌃ hold","hold"),K("G"),K("H"),K("J","⌃ hold","hold"),K("K","⌘ hold","hold"),K("L","⌥ hold","hold"),K(";","⇧ hold","hold"),
@@ -211,12 +186,12 @@ const TRACTYL = {
   K("\\"),K("'"),NONE,NONE,NONE,NONE,K("["),K("]"),K("-"),K("="),
   NONE,K("Bksp","hold RAISE","lt"),K("Pause","Break","sys")],
  raise: [
-  K("ESC"),K("Home"),K("Up"),K("End"),NONE,K("⏻ BL","bootloader","sys"),K("tog 6","GAMING","mo"),K("tog 7","FUSION","mo"),NONE,K("Del"),
+  K("ESC"),K("Home"),K("Up"),K("End"),NONE,K("⏻ BL","bootloader","sys"),K("tog 5","GAMING","mo"),K("tog 6","FUSION","mo"),NONE,K("Del"),
   K("Tab"),K("←"),K("↓"),K("→"),NONE,NONE,K("LCtrl"),K("LGui"),K("LAlt"),K("Menu","⇧ hold","hold"),
   NONE,K("⏮"),K("⏯"),K("⏭"),NONE,K("sys_reset","","sys"),K("BT 1","BT_SEL 0","sys"),K("BT 2","BT_SEL 1","sys"),K("BT 3","BT_SEL 2","sys"),K("BT 4","BT_SEL 3","sys"),
   K("Space"),NONE,NONE],
  system: [
-  K("TO 0","→Colemak","to"),K("TO 1","→QWERTY","to"),K("BT_CLR","","sys"),TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,
+  TRANS,TRANS,K("BT_CLR","","sys"),TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,
   K("BT_NXT","","sys"),TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,
   K("BT_PRV","","sys"),TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,TRANS,
   TRANS,TRANS,TRANS],
@@ -237,24 +212,21 @@ const TRACTYL = {
   K("Space","hold LOWER","lt"),K("Bksp","hold RAISE","lt"),K("Enter","hold SYSTEM","lt")]
 };
 const TRACTYL_COMBOS = [
- {name:"combo_exit_mode", layer:6, keys:[30,32], out:"&to BASE_COLEMAK", timeout:"50 ms", note:"Space + Enter · GAMING and FUSION only"},
- {name:"combo_esc", keys:[0,1], out:"ESC", timeout:"50 ms", note:"Q + W · bases + FUSION"},
- {name:"combo_middleclick", keys:[12,13], out:"&mlt 2 MCLK (tap MCLK / hold LOWER)", timeout:"50 ms", note:"scroll combo — holding it puts the trackball in vertical scroll; add the right thumb for horizontal · bases + MOUSE + FUSION"},
- {name:"combo_middlepress", keys:[16,17], out:"&mkp MCLK", timeout:"50 ms", note:"N+E position pair · bases + MOUSE + FUSION"},
- {name:"combo_bootload", keys:[0,30], out:"&bootloader", timeout:"50 ms", note:"Q + LOWER/Space thumb · bases only"},
- {name:"combo_sysreset", keys:[0,24], out:"&sys_reset", timeout:"50 ms", note:"Q + B · bases only"},
- {name:"combo_base_flip", keys:[0,9], out:"&tog BASE_QWERTY (flip-flop)", timeout:"50 ms", note:"Q + ; — toggles Colemak ↔ QWERTY · bases only"},
- {name:"combo_ae", keys:[21,10], out:"ä — &kp RA(Q)", timeout:"40 ms", note:"X + A · both bases · 40 ms because “ax” is a real bigram"},
- {name:"combo_ss", keys:[21,20], out:"ß — &kp RA(S)", timeout:"50 ms", note:"X + Z · both bases · Z not S (“sz”); QWERTY S is same finger as X"},
- {name:"combo_oe_cm", keys:[21,19], out:"ö — &kp RA(P)", timeout:"50 ms", note:"X + O · Colemak only · O is the right ⇧, hold it a beat before chording"},
- {name:"combo_ue_cm", keys:[21,7], out:"ü — &kp RA(Y)", timeout:"50 ms", note:"X + U · Colemak only"},
- {name:"combo_oe_qw", layer:1, keys:[21,8], out:"ö — &kp RA(P)", timeout:"50 ms", note:"X + O · QWERTY + FUSION only"},
- {name:"combo_ue_qw", layer:1, keys:[21,6], out:"ü — &kp RA(Y)", timeout:"50 ms", note:"X + U · QWERTY + FUSION only"}
+ {name:"combo_exit_mode", layer:5, keys:[30,32], out:"&to BASE_QWERTY", timeout:"50 ms", note:"Space + Enter · GAMING and FUSION only"},
+ {name:"combo_esc", keys:[0,1], out:"ESC", timeout:"50 ms", note:"Q + W · QWERTY + FUSION"},
+ {name:"combo_middleclick", keys:[12,13], out:"&mlt LOWER MCLK (tap MCLK / hold LOWER)", timeout:"50 ms", note:"scroll combo — holding it puts the trackball in vertical scroll; add the right thumb for horizontal · QWERTY + MOUSE + FUSION"},
+ {name:"combo_middlepress", keys:[16,17], out:"&mkp MCLK", timeout:"50 ms", note:"J + K · QWERTY + MOUSE + FUSION"},
+ {name:"combo_bootload", keys:[0,30], out:"&bootloader", timeout:"50 ms", note:"Q + LOWER/Space thumb · QWERTY only"},
+ {name:"combo_sysreset", keys:[0,24], out:"&sys_reset", timeout:"50 ms", note:"Q + B · QWERTY only"},
+ {name:"combo_ae", keys:[21,10], out:"ä — &kp RA(Q)", timeout:"40 ms", note:"X + A · QWERTY + FUSION · 40 ms because “ax” is a real bigram"},
+ {name:"combo_ss", keys:[21,20], out:"ß — &kp RA(S)", timeout:"50 ms", note:"X + Z · QWERTY + FUSION · Z not S (“sz”); QWERTY S is same finger as X"},
+ {name:"combo_oe_qw", keys:[21,8], out:"ö — &kp RA(P)", timeout:"50 ms", note:"X + O · QWERTY + FUSION only"},
+ {name:"combo_ue_qw", keys:[21,6], out:"ü — &kp RA(Y)", timeout:"50 ms", note:"X + U · QWERTY + FUSION only"}
 ];
 const BOARDS = {
- hatsu: { tab:"Hatsu · 52 keys", colors:true, src:"config/hatsu_left.keymap (symlinked as hatsu_right.keymap) · 52 keys (pos 0–51) · 7 layers · 10 combos", geom:"hatsu", layers:HATSU, combos:HATSU_COMBOS },
- zen: { tab:"Corneish Zen · 42 keys", colors:false, src:"config/corneish_zen.keymap · 42 keys (pos 0–41: 3×12 + 6 thumbs) · 7 layers · 10 combos", geom:"zen", layers:ZEN, combos:ZEN_COMBOS },
- tractyl: { tab:"Tractyl · 33 keys", colors:false, src:"config/tracktyl.keymap + shields/tracktyl/tracktyl.dtsi transform (3×10 + 3 thumbs) · 33 keys (pos 0–32) · 8 layers · 13 combos", geom:"tractyl", layers:TRACTYL, combos:TRACTYL_COMBOS }
+ hatsu: { tab:"Hatsu · 52 keys", colors:true, src:"config/hatsu_left.keymap (symlinked as hatsu_right.keymap) · 52 keys (pos 0–51) · 6 layers · 7 combos", geom:"hatsu", layers:HATSU, combos:HATSU_COMBOS },
+ zen: { tab:"Corneish Zen · 42 keys", colors:false, src:"config/corneish_zen.keymap · 42 keys (pos 0–41: 3×12 + 6 thumbs) · 6 layers · 7 combos", geom:"zen", layers:ZEN, combos:ZEN_COMBOS },
+ tractyl: { tab:"Tractyl · 33 keys", colors:false, src:"config/tracktyl.keymap + shields/tracktyl/tracktyl.dtsi transform (3×10 + 3 thumbs) · 33 keys (pos 0–32) · 7 layers · 10 combos", geom:"tractyl", layers:TRACTYL, combos:TRACTYL_COMBOS }
 };
 let current = "hatsu";
 const tabsEl = document.getElementById("tabs"), app = document.getElementById("app"), srcLine = document.getElementById("src-line");

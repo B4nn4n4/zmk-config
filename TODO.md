@@ -19,7 +19,7 @@
 
 - [x] Per-layer RGB indication: top-level `layer_colors` node in the keymap
       (`compatible = "zmk,layer-colors"`, one uint32 per layer index, 0 = none) selected
-      via `chosen { zmk,layer-colors = &layer_colors; }`. QWERTY is white, NUM cyan,
+      via `chosen { zmk,layer-colors = &layer_colors; }`. QWERTY has no layer color, NUM is cyan,
       RAISE orange, SYSTEM blue, GAMING mint and FUSION magenta. Replaces old
       upper/lower white patterns and their Kconfig entries. NOTE: an inline-subnode
       scheme (`indicator { color = ...; }` under each layer + dedicated binding) kept
