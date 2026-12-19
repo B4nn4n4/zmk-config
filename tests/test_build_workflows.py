@@ -34,24 +34,29 @@ class BuildWorkflowsTest(unittest.TestCase):
         }
         return BOARDS if "shared" in matches else BOARDS & matches
 
-    def test_hatsu_charging_only_on_studio_central(self):
+    def test_hatsu_charging_on_both_normal_images_only(self):
         images = load_yaml("build-hatsu.yaml")["include"]
-        standard = [item for item in images if item["board"] == "hatsu_left//zmk"
-                    and "shield" not in item]
-        self.assertEqual(len(standard), 1)
-        self.assertEqual(standard[0]["snippet"], "studio-rpc-usb-uart")
-        args = standard[0]["cmake-args"].split()
-        for flag in ("HATSU_BLE_VOLTAGE_DEBUG=y", "HATSU_USB_CHARGER=y",
-                     "HATSU_USB_AUTO_CHARGE=y", "HATSU_QI_AUTO_CHARGE=y", "USB_MAX_POWER=250",
-                     "ZMK_LOW_PRIORITY_THREAD_STACK_SIZE=2048"):
-            self.assertIn("-DCONFIG_" + flag, args)
-        self.assertNotIn("-DCONFIG_ZMK_USB_LOGGING=y", args)
+        standard = [item for item in images if "shield" not in item]
+        self.assertCountEqual([item["board"] for item in standard],
+                              ["hatsu_left//zmk", "hatsu_right//zmk"])
         for image in images:
             flags = image.get("cmake-args", "")
             self.assertNotIn("HATSU_P109_TEST", flags)
-            if image != standard[0]:
+            if image not in standard:
                 self.assertNotIn("HATSU_USB_", flags)
                 self.assertNotIn("HATSU_QI_", flags)
+                self.assertNotIn("HATSU_BLE_VOLTAGE_DEBUG", flags)
+                continue
+            for flag in ("HATSU_USB_CHARGER=y", "HATSU_USB_AUTO_CHARGE=y",
+                         "HATSU_QI_AUTO_CHARGE=y", "HATSU_QI_WAKE=y", "USB_MAX_POWER=250",
+                         "ZMK_LOW_PRIORITY_THREAD_STACK_SIZE=2048"):
+                self.assertIn("-DCONFIG_" + flag, flags.split())
+            self.assertNotIn("-DCONFIG_ZMK_USB_LOGGING=y", flags)
+            if image["board"] == "hatsu_left//zmk":
+                self.assertEqual(image["snippet"], "studio-rpc-usb-uart")
+                self.assertIn("-DCONFIG_HATSU_BLE_VOLTAGE_DEBUG=y", flags.split())
+            else:
+                self.assertNotIn("snippet", image)
                 self.assertNotIn("HATSU_BLE_VOLTAGE_DEBUG", flags)
 
     def test_board_only_changes(self):

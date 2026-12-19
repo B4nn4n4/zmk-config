@@ -12,67 +12,26 @@ config HATSU_P109_TEST
       Retired hardware experiment. Keep hidden and off. Releasing P1.09 did
       not stop charging and the watchdog reverted the zero-current fallback.
 
-config HATSU_USB_CHARGER
-    bool "Supervised Hatsu left USB charging"
-    depends on BOARD_HATSU_LEFT_NRF52840_ZMK && HATSU_BLE_VOLTAGE_DEBUG && ZMK_USB
-    depends on !HATSU_P109_TEST
-    help
-      Use the SGM41511 and P1.09 on the left half with an enumerated USB host.
-      Requires a verified stop check. By default an encrypted request
-      is needed to start each step.
-
-config HATSU_USB_AUTO_CHARGE
-    bool "Start left USB charging after a battery-to-USB transition"
-    depends on HATSU_USB_CHARGER
-    help
-      Run the stop check and charge once per physical connection to a
-      configured USB host. Requires a valid battery-only sample first.
-      Bluetooth is optional and can always request a stop.
-
 config HATSU_QI_TEST
     bool "Supervised Hatsu left Qi test"
-    depends on HATSU_USB_AUTO_CHARGE
+    depends on BOARD_HATSU_LEFT_NRF52840_ZMK && HATSU_USB_AUTO_CHARGE
     help
       Only allow a short wireless session after a battery-only sample,
       external power with both wired indicators low, and an encrypted
       Bluetooth command. Keep the operator nearby throughout the test.
 
-config HATSU_QI_AUTO_CHARGE
-    bool "Start left Qi charging after a battery-to-pad transition"
-    depends on HATSU_USB_AUTO_CHARGE && !HATSU_QI_TEST
-    help
-      Require both wired indicators low and power good from the SGM41511.
-      Perform the same probe and stop check as USB. Pad removal, a cable,
-      sleep or a stop request ends the session. Bluetooth is optional.
-
-config HATSU_CHARGE_LIMIT_80
-    bool "Default to an 80 percent charging limit on Hatsu Left"
-    depends on HATSU_QI_AUTO_CHARGE
-    default n
-    help
-      Stop managed USB and Qi charging at 80 percent estimated from voltage.
-      An encrypted Bluetooth setting can override this default across boots.
-      Removing power and reconnecting is required after a limit stop.
-
 config HATSU_QI_PIN_TRACE
     bool "Capture left charger input transitions for 20 minutes after boot"
-    depends on HATSU_QI_AUTO_CHARGE && GPIO
+    depends on BOARD_HATSU_LEFT_NRF52840_ZMK && HATSU_QI_AUTO_CHARGE && GPIO
     default n
     help
       Diagnostic Studio image only. Observe P0.04 and P0.25 as inputs without
       pulls. Expose live levels and interrupt counts in charger telemetry.
       Does not enable wake or change the charging policy.
 
-config HATSU_QI_WAKE
-    bool "Wake Hatsu Left via P0.04 after sleeping on battery"
-    depends on HATSU_QI_AUTO_CHARGE && ZMK_SLEEP && !HATSU_QI_PIN_TRACE
-    help
-      Use the charger interrupt as a GPIO wake source. Only carry battery
-      qualification through a marked System OFF wake with fresh Qi power.
-
 config HATSU_QI_WAKE_TEST
     bool "Allow a one-shot shortened idle sleep test over encrypted BLE"
-    depends on HATSU_QI_WAKE
+    depends on BOARD_HATSU_LEFT_NRF52840_ZMK && HATSU_QI_WAKE
     help
       On battery, allow a test client to shorten the inactivity timeout to
       30 seconds for up to 90 seconds. Reset restores the normal timeout.

@@ -16,6 +16,13 @@
 
 static int on_session_pressed(struct zmk_behavior_binding *binding,
                               struct zmk_behavior_binding_event event) {
+#if defined(CONFIG_HATSU_QI_AUTO_CHARGE) && defined(CONFIG_BOARD_HATSU_RIGHT_NRF52840_ZMK)
+    if ((binding->param2 & 0xFFFFFF00U) == HATSU_SPLIT_LIMIT_MAGIC) {
+        return hatsu_split_set_limit(binding->param1, (uint8_t)binding->param2)
+                   ? ZMK_BEHAVIOR_OPAQUE
+                   : -EINVAL;
+    }
+#endif
     if (binding->param1 == 0 || binding->param2 != ZMK_SPLIT_BATTERY_SESSION_MAGIC) {
         return -EINVAL;
     }
