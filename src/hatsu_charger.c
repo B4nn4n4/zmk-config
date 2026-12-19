@@ -301,6 +301,35 @@ static bool service_watchdog(void) {
     return true;
 }
 
+static void stop_session(void) {
+    disarm();
+    if (!identified() || !set_reg(1, INHIBIT) || !set_reg(0, IDLE_BUDGET)) {
+        fail(IO);
+        return;
+    }
+    transition(STOPPING);
+}
+
+/* request_stop() releases the gate immediately, even during I2C. Consume
+ * that request before treating the released pin or inactive phase as a fault. */
+static bool handle_pending_stop(void) {
+    if (!atomic_cas(&request, STOP, NONE))
+        return false;
+    if (live.mode != STOPPING)
+        stop_session();
+    return true;
+}
+
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+static bool stop_at_limit(uint16_t mv) {
+    if (!hatsu_limit_enabled() || charge_percent(mv) < 80 || health() != OK)
+        return false;
+    stop_session();
+    limit_stopped = live.mode == STOPPING;
+    return true;
+}
+#endif
+
 static void begin(bool probe) {
     if (!live.high || PHASE(live.status) || health() != OK) {
         fail(!live.high ? PIN_ERROR : PHASE_ERROR);
@@ -324,11 +353,21 @@ static void begin(bool probe) {
         return;
     }
     next_kick = 0;
-    if (!service_watchdog() || !sample() || !matches(probe) || !live.high || PHASE(live.status) ||
-        health() != OK || atomic_get(&request) == STOP) {
+    if (!service_watchdog() || !sample() || !matches(probe)) {
         fail(CONFIG_ERROR);
         return;
     }
+    if (handle_pending_stop())
+        return;
+    if (!live.high || PHASE(live.status) || health() != OK) {
+        fail(CONFIG_ERROR);
+        return;
+    }
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+    /* Configuration and readback took another voltage sample. */
+    if (stop_at_limit(sys_get_le16(live.mv)))
+        return;
+#endif
     unsigned int key = irq_lock();
     if (source_ready() && pin_high() && !(NRF_P1->OUT & BIT(PIN)) && !atomic_get(&expired) &&
         atomic_get(&request) != STOP) {
@@ -337,19 +376,11 @@ static void begin(bool probe) {
     }
     irq_unlock(key);
     if (NRF_P1->PIN_CNF[PIN] != SINK_LOW) {
-        fail(PIN_ERROR);
+        if (!handle_pending_stop())
+            fail(PIN_ERROR);
         return;
     }
     transition(probe ? PROBING : CHARGING);
-}
-
-static void stop_session(void) {
-    disarm();
-    if (!identified() || !set_reg(1, INHIBIT) || !set_reg(0, IDLE_BUDGET)) {
-        fail(IO);
-        return;
-    }
-    transition(STOPPING);
 }
 
 static bool battery_only(void) {
@@ -427,6 +458,10 @@ static void check_receiver(void) {
 #endif
     bool sampled_power = (live.mode == ARMED || (auto_qi && live.mode == NO_USB)) &&
                          device_is_ready(bus) && wireless_only() && read_reg(10, &power);
+    /* A powered-pad boot can reject Qi without ever selecting a session.
+     * Require the same sustained removal as after an active session. */
+    if (live.mode == NO_USB && sampled_power && (power & BIT(7)))
+        battery_samples_needed = REARM_SAMPLES;
 #ifdef CONFIG_HATSU_QI_WAKE
     battery_seen = sampled_power && !(power & 0xfc);
 #endif
@@ -532,6 +567,8 @@ static void tick(void) {
         fail(live.valid ? CONFIG_ERROR : IO);
         return;
     }
+    if (handle_pending_stop())
+        return;
     const bool running = live.mode == CHARGING || live.mode == PROBING;
     if (live.high == running) {
         fail(PIN_ERROR);
@@ -545,11 +582,8 @@ static void tick(void) {
     /* Stop before the probe too. A drop in terminal voltage after stopping
      * must never toggle charging back on during this connection. */
     if ((live.mode == ARMED || live.mode == QI_PRESENT || atomic_get(&session_active)) &&
-        hatsu_limit_enabled() && charge_percent(mv) >= 80 && health() == OK) {
-        stop_session();
-        limit_stopped = live.mode == STOPPING;
+        stop_at_limit(mv))
         return;
-    }
 #endif
     if (live.mode == NO_USB || live.mode == ARMED || live.mode == QI_PRESENT) {
         if (live.mode == QI_PRESENT) {

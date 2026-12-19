@@ -116,49 +116,26 @@ typedef int zmk_event_t;
 #define raise_hatsu_charge_changed(x) ((void)(x))
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #define sys_get_le16(b) ((b)[0] + 256 * (b)[1])
-typedef int atomic_t;
-#define atomic_get(x) (*(x))
-static int atomic_set(atomic_t *v, int n) {
-    int old = *v;
-    *v = n;
-    return old;
-}
-static bool atomic_cas(atomic_t *v, int old, int n) {
-    if (*v != old)
-        return false;
-    *v = n;
-    return true;
-}
+#include "hatsu_charge_limit_stubs.h"
 static int i2c_reg_read_byte(const struct device *, uint16_t, uint8_t, uint8_t *);
 static int i2c_reg_write_byte(const struct device *, uint16_t, uint8_t, uint8_t);
 #ifdef CONFIG_HATSU_QI_AUTO_CHARGE
 #define CONFIG_ZMK_BATTERY_REPORTING_FETCH_MODE_LITHIUM_VOLTAGE 1
-#define CONFIG_SETTINGS 1
-#ifndef CONFIG_HATSU_CHARGE_LIMIT_80
-#define CONFIG_HATSU_CHARGE_LIMIT_80 0
-#endif
-#define SETTINGS_STATIC_HANDLER_DEFINE(...)
-typedef int (*settings_read_cb)(void *, void *, size_t);
-static uint8_t flash_policy;
-static int save_error, queue_error;
-#define k_work_submit(work) queue_error
-static int settings_save_one(const char *name, const void *value, size_t len) {
-    assert(!strcmp(name, "hatsu/limit80") && len == 1);
-    if (!save_error)
-        memcpy(&flash_policy, value, len);
-    return save_error;
-}
-static int read_policy(void *arg, void *data, size_t len) {
-    memcpy(data, &flash_policy, len);
-    return len;
-}
 #include "src/hatsu_charge_limit.c"
 #endif
 #include "src/hatsu_charger.c"
 
 static bool lift_after_power_read;
+static int stop_during_reg = -1;
+static int preflight_mv;
 static int i2c_reg_read_byte(const struct device *d, uint16_t addr, uint8_t reg, uint8_t *v) {
     assert(d == &dev && addr == 0x6b && reg < 12);
+    if (reg == stop_during_reg) {
+        stop_during_reg = -1;
+        assert(write_control(NULL, NULL, "stop", 4, 0, 0) == 4);
+        assert(port.PIN_CNF[PIN] == PULL_UP);
+        port.IN = BIT(PIN);
+    }
     if (read_error && (reg == 2 || reg == 10))
         return -1;
     *v = regs[reg];
@@ -169,6 +146,10 @@ static int i2c_reg_read_byte(const struct device *d, uint16_t addr, uint8_t reg,
         no_charge = true;
     }
     if (reg == 9) {
+        if (preflight_mv) {
+            mock_mv = preflight_mv;
+            preflight_mv = 0;
+        }
         fault_reads++;
         regs[reg] = 0;
     }
@@ -302,6 +283,24 @@ static void auto_start(void) {
     assert(live.mode == CHARGING && armed && hatsu_charge_active());
 }
 static void test_auto(void) {
+    /* A stop during USB sampling can change phase after the pin was read. */
+    reset();
+    auto_start();
+    stop_during_reg = 0x0b;
+    step(500);
+    assert(!armed && live.mode == STOPPING && regs[1] == INHIBIT);
+    step(55000);
+    assert(live.mode == DONE);
+    auto_start();
+
+    /* A stop can also arrive during the probe's final preflight. */
+    reset();
+    unplug();
+    plug();
+    stop_during_reg = 9;
+    step(2000);
+    assert(!armed && live.mode == STOPPING && regs[1] == INHIBIT);
+
     reset();
     step(60000);
     assert(live.mode == REPLUG && !armed && CMD("verify") < 0);
@@ -432,6 +431,12 @@ static void qi_start(void) {
     assert(live.mode == CHARGING && armed && hatsu_charge_active());
 }
 static void test_qi(void) {
+    /* The receiver check runs before the pin sample. */
+    qi_start();
+    stop_during_reg = 10;
+    step(500);
+    assert(!armed && live.mode == STOPPING && regs[1] == INHIBIT);
+
     pad();
     disconnected(NULL, 0);
     step(500);
@@ -536,6 +541,27 @@ static void test_qi(void) {
 #endif
 #ifdef CONFIG_HATSU_QI_AUTO_CHARGE
 static void test_qi_removal(void) {
+    /* A reset on a powered pad is not a qualified wake. Brief receiver
+     * dropouts must not turn it into a fresh placement. */
+    reset();
+    transition(NO_USB);
+    usb = false;
+    step(1000);
+    for (int samples = 1; samples <= 4; samples++) {
+        regs[8] = 1;
+        regs[10] = 0;
+        for (int i = 0; i < samples; i++)
+            step(1000);
+        regs[8] = 0x45;
+        regs[10] = 0x80;
+        step(1000);
+        step(2000);
+        if (samples < 4)
+            assert(live.mode == NO_USB && !armed);
+        else
+            assert(live.mode == PROBING && armed);
+    }
+
     /* PG drops before VBUS_GD or voltage limiting starts as the pad is lifted. */
     for (int i = 0; i < 3; i++) {
         qi_start();
@@ -612,6 +638,26 @@ static void test_limit(void) {
     assert(CMD("limit:\x02") < 0 && !pending);
     queue_error = 0;
     assert(charge_percent(4042) == 79 && charge_percent(4043) == 80);
+    /* The final sample can cross the cutoff after the poll's first reading. */
+    for (int probe = 0; probe <= 1; probe++) {
+        reset();
+        if (probe) {
+            unplug();
+            plug();
+        } else {
+            auto_probe();
+            step(55000);
+            assert(live.mode == READY);
+        }
+        mock_mv = 4042;
+        preflight_mv = 4043;
+        step(probe ? 2000 : 500);
+        assert(!armed && live.mode == STOPPING && regs[1] == INHIBIT && limit_stopped);
+        assert(hatsu_charge_display_get() == HATSU_POWERED);
+        mock_mv = 3900;
+        step(55000);
+        assert(!armed && live.mode == DONE);
+    }
     for (int use_qi = 0; use_qi <= 1; use_qi++) {
         reset();
         if (use_qi)

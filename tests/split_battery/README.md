@@ -22,7 +22,11 @@ python3 -B -m unittest discover -s tests/split_battery -v
 ```
 
 Each scenario runs in a fresh process so production static state starts clean.
-The suite builds the central role and two peripheral variants, with USB/BLE
+The suite builds the central role with and without Hatsu charge control.
+The managed variant includes the real charge limit settings module. It checks
+that a failed write preserves the saved override across reconnects and periodic
+sync, and that an invalid load blocks sync until a successful save.
+The suite also builds two peripheral variants, with USB/BLE
 configuration flags both disabled and both enabled. Peripheral scenarios run in
 both variants. These role harnesses explicitly enable the telemetry runtime to
 isolate its logic; the USB/BLE flag variants are API-isolation checks, not complete

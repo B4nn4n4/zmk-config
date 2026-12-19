@@ -3,16 +3,17 @@
 ## Verify on hardware
 
 - Battery indicator states (priority order): `&bat` green bar > per-layer colors incl.
-  system=blue > full solid green at ≥80% (all 4 LEDs, no pulse) > USB charging pulse
+  system=blue > solid green at ≥80% with the limit off > USB or Qi charging pulse
   (outranks low-batt so plugged-in cells show charge progress) > SoC < 20% solid red
   (unplugged only); default layer dark otherwise.
 - Mirrored layer colors on right half: toggle num/raise/gaming/system/fusion → both
   halves match (incl. stacked layers); idle-sleep then wake on default layer → BOTH
-  dark (peripheral reconnect resend); charging pulse stays per-half (VBUS sensing)
+  dark on battery (peripheral reconnect resend). Each managed half displays
+  its own charging state, including during idle.
 - Deep sleep: halves sleep, wake on keypress, re-pair cleanly, indicator resumes
-- Overnight USB charge completes to 100% (device stays awake while plugged via
-  `CONFIG_ZMK_SLEEP`, so VBUS is never dropped); Qi pad charge also works — battery
-  reports full next morning (Qi itself isn't detected/indicated by firmware)
+- Verify USB and Qi charging under observation on each half. Check right-side
+  pin assignments and P0.04 wake, the 80% cutoff and policy sync on reconnect.
+  Follow the charging precautions in README.md.
 
 ## Done
 
@@ -30,9 +31,8 @@
 - [x] Layers: `upper`(2) + `lower`(3) inserted (all `&trans`), 2 `reserved` layers added;
       `system` moved to index 4 (fixed missing thumb row: 48 → 52 bindings)
 - [x] Deep sleep: `CONFIG_ZMK_SLEEP=y` + `wakeup-source` on both kscan nodes
-- [x] Charge indication: green pulsing bar at SoC length while USB powered
-      (`CONFIG_ZMK_BATTERY_INDICATOR_CHARGING`); no charger IC interface exists, so USB
-      power is the only detectable charging source
+- [x] Managed Hatsu charge indication uses the SGM41511 phase for USB and Qi.
+      The bar also pulses during Qi startup checks and goes dark at the 80% cutoff.
 - [x] Board port to upstream ZMK (Zephyr 4.1, HWMv2)
 - [x] AW20216S + CW2015 out-of-tree drivers
 - [x] ZMK Studio (physical layout with rotated thumbs)
