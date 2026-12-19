@@ -1,8 +1,9 @@
 /*
  * FIDO2 / CTAP2 passkey authenticator over BLE GATT (FIDO service 0xFFFD).
  * Central-only POC: exposes encrypted FIDO GATT characteristics alongside ZMK
- * HOG, uses Zephyr PSA Crypto (ES256/SHA-256), NVS settings for the master
- * secret and sign counter, and swallows one keypress for User Presence (UP).
+ * HOG, uses Zephyr PSA Crypto (ES256/ECDH/AES-256-CBC/SHA-256), NVS settings
+ * for master key, sign counter, ClientPIN state, and discoverable credentials,
+ * and swallows one keypress for User Presence (UP).
  *
  * SPDX-License-Identifier: MIT
  */
@@ -10,6 +11,7 @@
 #include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <psa/crypto.h>
@@ -80,7 +82,6 @@ static struct passkey_authenticator authenticator;
 static uint32_t sign_counter;
 static bool crypto_ready;
 
-/* Forward declaration so send_ble_message can reference the GATT value attr. */
 static const struct bt_gatt_attr *status_value_attr(void);
 
 static bool psa_random_cb(void *ctx, uint8_t *out, size_t len) {
@@ -142,6 +143,81 @@ static bool psa_p256_sign_cb(void *ctx, const uint8_t priv[32], const uint8_t ha
     return st == PSA_SUCCESS && sig_len == 64;
 }
 
+static bool psa_p256_ecdh_cb(void *ctx, const uint8_t priv[32], const uint8_t peer_x[32],
+                             const uint8_t peer_y[32], uint8_t shared_x[32]) {
+    ARG_UNUSED(ctx);
+    psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+    psa_set_key_type(&attr, PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1));
+    psa_set_key_bits(&attr, 256);
+    psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_DERIVE);
+    psa_set_key_algorithm(&attr, PSA_ALG_ECDH);
+
+    psa_key_id_t key_id = 0;
+    if (psa_import_key(&attr, priv, 32, &key_id) != PSA_SUCCESS) {
+        return false;
+    }
+
+    uint8_t peer_pub[65];
+    peer_pub[0] = 0x04;
+    memcpy(peer_pub + 1, peer_x, 32);
+    memcpy(peer_pub + 33, peer_y, 32);
+
+    size_t out_len = 0;
+    psa_status_t st = psa_raw_key_agreement(PSA_ALG_ECDH, key_id, peer_pub, sizeof(peer_pub),
+                                            shared_x, 32, &out_len);
+    psa_destroy_key(key_id);
+    return st == PSA_SUCCESS && out_len == 32;
+}
+
+static bool psa_aes256_cbc_op(bool encrypt, const uint8_t key[32], const uint8_t *in, uint8_t *out,
+                              size_t len) {
+    if (len == 0 || (len % 16) != 0) {
+        return false;
+    }
+    psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+    psa_set_key_type(&attr, PSA_KEY_TYPE_AES);
+    psa_set_key_bits(&attr, 256);
+    psa_set_key_usage_flags(&attr, encrypt ? PSA_KEY_USAGE_ENCRYPT : PSA_KEY_USAGE_DECRYPT);
+    psa_set_key_algorithm(&attr, PSA_ALG_CBC_NO_PADDING);
+
+    psa_key_id_t key_id = 0;
+    if (psa_import_key(&attr, key, 32, &key_id) != PSA_SUCCESS) {
+        return false;
+    }
+
+    static const uint8_t zero_iv[16] = {0};
+    psa_cipher_operation_t op = PSA_CIPHER_OPERATION_INIT;
+    psa_status_t st = encrypt ? psa_cipher_encrypt_setup(&op, key_id, PSA_ALG_CBC_NO_PADDING)
+                              : psa_cipher_decrypt_setup(&op, key_id, PSA_ALG_CBC_NO_PADDING);
+    size_t out_len = 0, fin_len = 0;
+    if (st == PSA_SUCCESS) {
+        st = psa_cipher_set_iv(&op, zero_iv, sizeof(zero_iv));
+    }
+    if (st == PSA_SUCCESS) {
+        st = psa_cipher_update(&op, in, len, out, len, &out_len);
+    }
+    if (st == PSA_SUCCESS) {
+        st = psa_cipher_finish(&op, out + out_len, len - out_len, &fin_len);
+    }
+    if (st != PSA_SUCCESS) {
+        psa_cipher_abort(&op);
+    }
+    psa_destroy_key(key_id);
+    return st == PSA_SUCCESS && (out_len + fin_len) == len;
+}
+
+static bool psa_aes256_cbc_encrypt_cb(void *ctx, const uint8_t key[32], const uint8_t *in,
+                                      uint8_t *out, size_t len) {
+    ARG_UNUSED(ctx);
+    return psa_aes256_cbc_op(true, key, in, out, len);
+}
+
+static bool psa_aes256_cbc_decrypt_cb(void *ctx, const uint8_t key[32], const uint8_t *in,
+                                      uint8_t *out, size_t len) {
+    ARG_UNUSED(ctx);
+    return psa_aes256_cbc_op(false, key, in, out, len);
+}
+
 static uint32_t next_sign_count_cb(void *ctx) {
     ARG_UNUSED(ctx);
     sign_counter++;
@@ -150,6 +226,58 @@ static uint32_t next_sign_count_cb(void *ctx) {
         LOG_WRN("Failed to persist passkey sign counter: %d", rc);
     }
     return sign_counter;
+}
+
+static int64_t uptime_ms_cb(void *ctx) {
+    ARG_UNUSED(ctx);
+    return k_uptime_get();
+}
+
+static bool save_pin_state_cb(void *ctx, const struct passkey_pin_state *state) {
+    ARG_UNUSED(ctx);
+    int rc = settings_save_one("passkey/pin", state, sizeof(*state));
+    if (rc) {
+        LOG_ERR("Failed to persist passkey PIN state: %d", rc);
+        return false;
+    }
+    return true;
+}
+
+static void format_rk_key(uint8_t slot, char buf[16]) {
+    snprintf(buf, 16, "passkey/rk/%02u", (unsigned int)slot);
+}
+
+static bool save_rk_entry_cb(void *ctx, uint8_t slot, const struct passkey_rk_entry *entry) {
+    ARG_UNUSED(ctx);
+    if (slot >= PASSKEY_RK_MAX_SLOTS) {
+        return false;
+    }
+    char key[16];
+    format_rk_key(slot, key);
+    int rc = settings_save_one(key, entry, sizeof(*entry));
+    if (rc) {
+        LOG_ERR("Failed to persist passkey RK slot %u: %d", (unsigned int)slot, rc);
+        return false;
+    }
+    return true;
+}
+
+static bool reset_storage_cb(void *ctx, const uint8_t new_master_key[PASSKEY_MASTER_KEY_LEN]) {
+    ARG_UNUSED(ctx);
+    if (settings_save_one("passkey/master", new_master_key, PASSKEY_MASTER_KEY_LEN) != 0) {
+        return false;
+    }
+    sign_counter = 0;
+    (void)settings_save_one("passkey/count", &sign_counter, sizeof(sign_counter));
+    (void)settings_delete("passkey/pin");
+    for (uint8_t i = 0; i < PASSKEY_RK_MAX_SLOTS; i++) {
+        if (authenticator.rk[i].valid) {
+            char key[16];
+            format_rk_key(i, key);
+            (void)settings_delete(key);
+        }
+    }
+    return true;
 }
 
 static int notify_chunk(struct bt_conn *conn, const uint8_t *data, size_t len) {
@@ -262,6 +390,22 @@ static int passkey_settings_set(const char *name, size_t len, settings_read_cb r
     }
     if (strcmp(name, "count") == 0) {
         if (len != sizeof(sign_counter) || read_cb(cb_arg, &sign_counter, len) != (ssize_t)len) {
+            return -EINVAL;
+        }
+        return 0;
+    }
+    if (strcmp(name, "pin") == 0) {
+        if (len != sizeof(authenticator.pin) ||
+            read_cb(cb_arg, &authenticator.pin, len) != (ssize_t)len) {
+            return -EINVAL;
+        }
+        return 0;
+    }
+    if (strncmp(name, "rk/", 3) == 0 && name[3] >= '0' && name[3] <= '9' && name[4] >= '0' &&
+        name[4] <= '9' && name[5] == '\0') {
+        unsigned int slot = (unsigned int)(name[3] - '0') * 10u + (unsigned int)(name[4] - '0');
+        if (slot >= PASSKEY_RK_MAX_SLOTS || len != sizeof(authenticator.rk[slot]) ||
+            read_cb(cb_arg, &authenticator.rk[slot], len) != (ssize_t)len) {
             return -EINVAL;
         }
         return 0;
@@ -474,13 +618,21 @@ BT_CONN_CB_DEFINE(passkey_conn_cb) = {
 static int passkey_ble_init(void) {
     k_mutex_init(&state_lock);
     memcpy(authenticator.aaguid, hatsu_poc_aaguid, sizeof(authenticator.aaguid));
+    authenticator.pin.retries = PASSKEY_PIN_MAX_RETRIES;
     authenticator.ops = (struct passkey_ops){
         .random_bytes = psa_random_cb,
         .sha256 = psa_sha256_cb,
         .p256_public_key = psa_p256_pubkey_cb,
         .p256_sign_hash = psa_p256_sign_cb,
+        .p256_ecdh = psa_p256_ecdh_cb,
+        .aes256_cbc_encrypt = psa_aes256_cbc_encrypt_cb,
+        .aes256_cbc_decrypt = psa_aes256_cbc_decrypt_cb,
         .wait_user_presence = wait_up_cb,
         .next_sign_count = next_sign_count_cb,
+        .uptime_ms = uptime_ms_cb,
+        .save_pin_state = save_pin_state_cb,
+        .save_rk_entry = save_rk_entry_cb,
+        .reset_storage = reset_storage_cb,
     };
     return 0;
 }

@@ -171,17 +171,20 @@ config ZMK_PASSKEY_BLE
     select MBEDTLS_PSA_CRYPTO_C
     select PSA_WANT_ALG_SHA_256
     select PSA_WANT_ALG_ECDSA
+    select PSA_WANT_ALG_ECDH
     select PSA_WANT_ECC_SECP_R1_256
     select PSA_WANT_KEY_TYPE_ECC_PUBLIC_KEY
     select PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_BASIC
     select PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_IMPORT
+    select PSA_WANT_KEY_TYPE_AES
+    select PSA_WANT_ALG_CBC_NO_PADDING
     select PSA_WANT_GENERATE_RANDOM
     help
       Exposes the standard FIDO BLE GATT service (0xFFFD) on the central half
-      with minimal CTAP2 GetInfo, MakeCredential, and GetAssertion support
-      using ES256 (P-256) keys derived from a persistent NVS master secret.
-      Any keypress confirms User Presence and is swallowed so it does not
-      type into the host.
+      with CTAP2 GetInfo, MakeCredential, GetAssertion, GetNextAssertion,
+      ClientPIN v1, Reset, and discoverable credentials (rk) using ES256 keys
+      derived from a persistent NVS master secret. Any keypress confirms User
+      Presence and is swallowed so it does not type into the host.
 
 DT_COMPAT_ZMK_BOOT_MAGIC_KEY := zmk,boot-magic-key
 

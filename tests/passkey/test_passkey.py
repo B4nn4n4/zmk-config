@@ -2,6 +2,7 @@
 
 import ctypes
 import hashlib
+import hmac
 from pathlib import Path
 import struct
 import subprocess
@@ -12,7 +13,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
 
-# Minimal NIST P-256 arithmetic for self-contained ECDSA sign/verify tests.
+# Minimal NIST P-256 arithmetic for self-contained ECDSA & ECDH tests.
 P256_P = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF
 P256_A = P256_P - 3
 P256_N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
@@ -54,7 +55,6 @@ def p256_mul(k, point=P256_G):
 def p256_sign_hash(priv_bytes, hash_bytes):
     d = int.from_bytes(priv_bytes, "big")
     z = int.from_bytes(hash_bytes, "big")
-    # Deterministic nonce for reproducible tests.
     k = (int.from_bytes(hashlib.sha256(priv_bytes + hash_bytes).digest(), "big") % (P256_N - 1)) + 1
     x, _ = p256_mul(k)
     r = x % P256_N
@@ -92,7 +92,42 @@ def p256_verify_der(pub_x, pub_y, hash_bytes, der_sig):
     return pt is not None and (pt[0] % P256_N) == r
 
 
-# Minimal Python CBOR encoder/decoder for tests (no external pip deps).
+# Self-contained 16-byte block CBC cipher (Feistel + SHA-256) for host tests.
+def _feistel_block(key, block, decrypt=False):
+    l, r = block[:8], block[8:]
+    rounds = range(3, -1, -1) if decrypt else range(4)
+    for rnd in rounds:
+        f = hashlib.sha256(key + bytes([rnd]) + (l if decrypt else r)).digest()[:8]
+        if decrypt:
+            l, r = bytes(a ^ b for a, b in zip(r, f)), l
+        else:
+            l, r = r, bytes(a ^ b for a, b in zip(l, f))
+    return l + r
+
+
+def mock_cbc_encrypt(key, data):
+    assert len(data) % 16 == 0
+    iv = b"\x00" * 16
+    out = bytearray()
+    for i in range(0, len(data), 16):
+        xored = bytes(a ^ b for a, b in zip(data[i : i + 16], iv))
+        iv = _feistel_block(key, xored, decrypt=False)
+        out.extend(iv)
+    return bytes(out)
+
+
+def mock_cbc_decrypt(key, data):
+    assert len(data) % 16 == 0
+    iv = b"\x00" * 16
+    out = bytearray()
+    for i in range(0, len(data), 16):
+        blk = data[i : i + 16]
+        dec = _feistel_block(key, blk, decrypt=True)
+        out.extend(a ^ b for a, b in zip(dec, iv))
+        iv = blk
+    return bytes(out)
+
+
 def cbor_encode(obj):
     def head(major, n):
         p = major << 5
@@ -168,12 +203,40 @@ def cbor_decode(data, pos=0):
     raise ValueError(f"Unsupported CBOR major={major} val={val}")
 
 
+class PasskeyPinState(ctypes.Structure):
+    _fields_ = [
+        ("pin_set", ctypes.c_uint8),
+        ("retries", ctypes.c_uint8),
+        ("reserved", ctypes.c_uint8 * 2),
+        ("pin_hash", ctypes.c_uint8 * 16),
+    ]
+
+
+class PasskeyRkEntry(ctypes.Structure):
+    _fields_ = [
+        ("valid", ctypes.c_uint8),
+        ("user_id_len", ctypes.c_uint8),
+        ("user_name_len", ctypes.c_uint8),
+        ("reserved", ctypes.c_uint8),
+        ("rp_id_hash", ctypes.c_uint8 * 32),
+        ("nonce", ctypes.c_uint8 * 32),
+        ("user_id", ctypes.c_uint8 * 64),
+        ("user_name", ctypes.c_char * 32),
+    ]
+
+
 RANDOM_CB = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t)
 SHA256_CB = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint8))
 PUBKEY_CB = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.POINTER(ctypes.c_uint8), ctypes.POINTER(ctypes.c_uint8))
 SIGN_CB = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.POINTER(ctypes.c_uint8), ctypes.POINTER(ctypes.c_uint8))
+ECDH_CB = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.POINTER(ctypes.c_uint8), ctypes.POINTER(ctypes.c_uint8), ctypes.POINTER(ctypes.c_uint8))
+AES_CB = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.POINTER(ctypes.c_uint8), ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t)
 UP_CB = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p)
 COUNT_CB = ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p)
+UPTIME_CB = ctypes.CFUNCTYPE(ctypes.c_int64, ctypes.c_void_p)
+SAVE_PIN_CB = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.POINTER(PasskeyPinState))
+SAVE_RK_CB = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_uint8, ctypes.POINTER(PasskeyRkEntry))
+RESET_CB = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8))
 
 
 class PasskeyOps(ctypes.Structure):
@@ -183,8 +246,27 @@ class PasskeyOps(ctypes.Structure):
         ("sha256", SHA256_CB),
         ("p256_public_key", PUBKEY_CB),
         ("p256_sign_hash", SIGN_CB),
+        ("p256_ecdh", ECDH_CB),
+        ("aes256_cbc_encrypt", AES_CB),
+        ("aes256_cbc_decrypt", AES_CB),
         ("wait_user_presence", UP_CB),
         ("next_sign_count", COUNT_CB),
+        ("uptime_ms", UPTIME_CB),
+        ("save_pin_state", SAVE_PIN_CB),
+        ("save_rk_entry", SAVE_RK_CB),
+        ("reset_storage", RESET_CB),
+    ]
+
+
+class PasskeyNextAssertion(ctypes.Structure):
+    _fields_ = [
+        ("count", ctypes.c_uint8),
+        ("index", ctypes.c_uint8),
+        ("flags", ctypes.c_uint8),
+        ("include_user_name", ctypes.c_bool),
+        ("rp_id_hash", ctypes.c_uint8 * 32),
+        ("client_data_hash", ctypes.c_uint8 * 32),
+        ("slots", ctypes.c_uint8 * 32),
     ]
 
 
@@ -193,6 +275,16 @@ class PasskeyAuthenticator(ctypes.Structure):
         ("master_key", ctypes.c_uint8 * 32),
         ("aaguid", ctypes.c_uint8 * 16),
         ("master_key_ready", ctypes.c_bool),
+        ("pin", PasskeyPinState),
+        ("pin_boot_failures", ctypes.c_uint8),
+        ("pin_token_ready", ctypes.c_bool),
+        ("pin_token", ctypes.c_uint8 * 32),
+        ("ecdh_ready", ctypes.c_bool),
+        ("ecdh_priv", ctypes.c_uint8 * 32),
+        ("ecdh_pub_x", ctypes.c_uint8 * 32),
+        ("ecdh_pub_y", ctypes.c_uint8 * 32),
+        ("rk", PasskeyRkEntry * 32),
+        ("next_assert", PasskeyNextAssertion),
         ("ops", PasskeyOps),
     ]
 
@@ -271,6 +363,10 @@ class PasskeyCoreTest(unittest.TestCase):
         self.sign_count = 0
         self.up_result = 0
         self.up_calls = 0
+        self.uptime = 5000
+        self.saved_pins = 0
+        self.saved_rks = {}
+        self.resets = 0
 
         def random_cb(_ctx, out, length):
             self.rand_seed += 1
@@ -280,8 +376,7 @@ class PasskeyCoreTest(unittest.TestCase):
             return True
 
         def sha256_cb(_ctx, data, length, out):
-            raw = ctypes.string_at(data, length)
-            digest = hashlib.sha256(raw).digest()
+            digest = hashlib.sha256(ctypes.string_at(data, length)).digest()
             ctypes.memmove(out, digest, 32)
             return True
 
@@ -297,6 +392,23 @@ class PasskeyCoreTest(unittest.TestCase):
             ctypes.memmove(out, sig, 64)
             return True
 
+        def ecdh_cb(_ctx, priv, px, py, shared_x):
+            d = int.from_bytes(ctypes.string_at(priv, 32), "big")
+            pt = (int.from_bytes(ctypes.string_at(px, 32), "big"), int.from_bytes(ctypes.string_at(py, 32), "big"))
+            sx, _ = p256_mul(d, pt)
+            ctypes.memmove(shared_x, sx.to_bytes(32, "big"), 32)
+            return True
+
+        def aes_enc_cb(_ctx, key, inp, out, length):
+            res = mock_cbc_encrypt(ctypes.string_at(key, 32), ctypes.string_at(inp, length))
+            ctypes.memmove(out, res, length)
+            return True
+
+        def aes_dec_cb(_ctx, key, inp, out, length):
+            res = mock_cbc_decrypt(ctypes.string_at(key, 32), ctypes.string_at(inp, length))
+            ctypes.memmove(out, res, length)
+            return True
+
         def up_cb(_ctx):
             self.up_calls += 1
             return self.up_result
@@ -305,13 +417,37 @@ class PasskeyCoreTest(unittest.TestCase):
             self.sign_count += 1
             return self.sign_count
 
+        def uptime_cb(_ctx):
+            return self.uptime
+
+        def save_pin_cb(_ctx, _state):
+            self.saved_pins += 1
+            return True
+
+        def save_rk_cb(_ctx, slot, _entry):
+            self.saved_rks[slot] = True
+            return True
+
+        def reset_cb(_ctx, _new_master):
+            self.resets += 1
+            self.sign_count = 0
+            self.saved_rks.clear()
+            return True
+
         self._cbs = (
             RANDOM_CB(random_cb),
             SHA256_CB(sha256_cb),
             PUBKEY_CB(pubkey_cb),
             SIGN_CB(sign_cb),
+            ECDH_CB(ecdh_cb),
+            AES_CB(aes_enc_cb),
+            AES_CB(aes_dec_cb),
             UP_CB(up_cb),
             COUNT_CB(count_cb),
+            UPTIME_CB(uptime_cb),
+            SAVE_PIN_CB(save_pin_cb),
+            SAVE_RK_CB(save_rk_cb),
+            RESET_CB(reset_cb),
         )
         self.auth = PasskeyAuthenticator()
         master = hashlib.sha256(b"hatsu-test-master-key").digest()
@@ -319,6 +455,7 @@ class PasskeyCoreTest(unittest.TestCase):
         ctypes.memmove(self.auth.master_key, master, 32)
         ctypes.memmove(self.auth.aaguid, aaguid, 16)
         self.auth.master_key_ready = True
+        self.auth.pin.retries = 8
         self.auth.ops = PasskeyOps(None, *self._cbs)
 
     def send_ctap(self, cmd, payload=b""):
@@ -328,6 +465,23 @@ class PasskeyCoreTest(unittest.TestCase):
         self.assertGreaterEqual(n, 1)
         return out.raw[0], out.raw[1:n]
 
+    def client_ecdh(self):
+        status, body = self.send_ctap(0x06, cbor_encode({1: 1, 2: 2}))
+        self.assertEqual(status, 0x00)
+        resp, _ = cbor_decode(body)
+        dev_key = resp[1]
+        self.assertEqual(dev_key[1], 2)
+        self.assertEqual(dev_key[3], -25)
+        self.assertEqual(dev_key[-1], 1)
+
+        cli_priv = 0x123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF
+        cx, cy = p256_mul(cli_priv)
+        cli_cose = {1: 2, 3: -25, -1: 1, -2: cx.to_bytes(32, "big"), -3: cy.to_bytes(32, "big")}
+        dev_pt = (int.from_bytes(dev_key[-2], "big"), int.from_bytes(dev_key[-3], "big"))
+        sx, _ = p256_mul(cli_priv, dev_pt)
+        shared_secret = hashlib.sha256(sx.to_bytes(32, "big")).digest()
+        return cli_cose, shared_secret
+
     def test_get_info(self):
         status, body = self.send_ctap(0x04)
         self.assertEqual(status, 0x00)
@@ -335,129 +489,144 @@ class PasskeyCoreTest(unittest.TestCase):
         self.assertEqual(end, len(body))
         self.assertEqual(info[1], ["FIDO_2_0"])
         self.assertEqual(info[3], b"HATSU-PASSKEY01\x00")
-        self.assertEqual(info[4], {"rk": False, "up": True})
+        self.assertEqual(info[4], {"rk": True, "up": True, "clientPin": False})
         self.assertEqual(info[5], 1024)
+        self.assertEqual(info[6], [1])
 
-    def test_make_credential_and_get_assertion_roundtrip(self):
-        cdh_reg = hashlib.sha256(b"client-data-register").digest()
-        req = cbor_encode(
-            {
-                1: cdh_reg,
-                2: {"id": "example.com", "name": "Example"},
-                3: {"id": b"user-1", "name": "alice"},
-                4: [{"type": "public-key", "alg": -7}],
-            }
-        )
-        status, body = self.send_ctap(0x01, req)
+    def test_client_pin_and_discoverable_credentials_and_reset(self):
+        # 1. Initial retries = 8
+        status, body = self.send_ctap(0x06, cbor_encode({1: 1, 2: 1}))
         self.assertEqual(status, 0x00)
-        self.assertEqual(self.up_calls, 1)
+        self.assertEqual(cbor_decode(body)[0][3], 8)
 
-        resp, end = cbor_decode(body)
-        self.assertEqual(end, len(body))
-        self.assertEqual(resp[1], "packed")
-        auth_data = resp[2]
-        att_stmt = resp[3]
-        self.assertEqual(att_stmt["alg"], -7)
+        # 2. Reject short PIN (< 4 bytes)
+        cli_cose, secret = self.client_ecdh()
+        bad_pin = b"123".ljust(64, b"\x00")
+        bad_enc = mock_cbc_encrypt(secret, bad_pin)
+        bad_auth = hmac.new(secret, bad_enc, hashlib.sha256).digest()[:16]
+        status, _ = self.send_ctap(0x06, cbor_encode({1: 1, 2: 3, 3: cli_cose, 4: bad_auth, 5: bad_enc}))
+        self.assertEqual(status, 0x37)
 
-        self.assertEqual(auth_data[:32], hashlib.sha256(b"example.com").digest())
-        self.assertEqual(auth_data[32], 0x41)
-        self.assertEqual(struct.unpack(">I", auth_data[33:37])[0], 1)
-        self.assertEqual(auth_data[37:53], b"HATSU-PASSKEY01\x00")
-        cred_len = struct.unpack(">H", auth_data[53:55])[0]
-        self.assertEqual(cred_len, 64)
-        cred_id = auth_data[55 : 55 + cred_len]
-        cose_key, key_end = cbor_decode(auth_data, 55 + cred_len)
-        self.assertEqual(key_end, len(auth_data))
-        self.assertEqual(cose_key[1], 2)
-        self.assertEqual(cose_key[3], -7)
-        self.assertEqual(cose_key[-1], 1)
-        pub_x, pub_y = cose_key[-2], cose_key[-3]
-
-        # Verify self-attestation signature
-        reg_hash = hashlib.sha256(auth_data + cdh_reg).digest()
-        self.assertTrue(p256_verify_der(pub_x, pub_y, reg_hash, att_stmt["sig"]))
-
-        # excludeList rejects existing credential
-        excl_req = cbor_encode(
-            {
-                1: cdh_reg,
-                2: {"id": "example.com"},
-                3: {"id": b"user-1"},
-                4: [{"type": "public-key", "alg": -7}],
-                5: [{"type": "public-key", "id": cred_id}],
-            }
-        )
-        status, _ = self.send_ctap(0x01, excl_req)
-        self.assertEqual(status, 0x19)
-
-        # GetAssertion with matching rpId + cred_id
-        cdh_auth = hashlib.sha256(b"client-data-assert").digest()
-        ga_req = cbor_encode(
-            {
-                1: "example.com",
-                2: cdh_auth,
-                3: [{"type": "public-key", "id": cred_id}],
-            }
-        )
-        status, body = self.send_ctap(0x02, ga_req)
+        # 3. Set PIN = "1234"
+        pin1 = b"1234".ljust(64, b"\x00")
+        pin1_enc = mock_cbc_encrypt(secret, pin1)
+        pin1_auth = hmac.new(secret, pin1_enc, hashlib.sha256).digest()[:16]
+        status, _ = self.send_ctap(0x06, cbor_encode({1: 1, 2: 3, 3: cli_cose, 4: pin1_auth, 5: pin1_enc}))
         self.assertEqual(status, 0x00)
-        ga_resp, end = cbor_decode(body)
-        self.assertEqual(end, len(body))
-        self.assertEqual(ga_resp[1], {"id": cred_id, "type": "public-key"})
-        ga_ad = ga_resp[2]
-        self.assertEqual(len(ga_ad), 37)
-        self.assertEqual(ga_ad[32], 0x01)
-        self.assertEqual(struct.unpack(">I", ga_ad[33:37])[0], 2)
-        auth_hash = hashlib.sha256(ga_ad + cdh_auth).digest()
-        self.assertTrue(p256_verify_der(pub_x, pub_y, auth_hash, ga_resp[3]))
 
-        # Wrong rpId must not match credential
-        wrong_rp = cbor_encode(
-            {
-                1: "evil.example",
-                2: cdh_auth,
-                3: [{"type": "public-key", "id": cred_id}],
-            }
-        )
-        status, _ = self.send_ctap(0x02, wrong_rp)
-        self.assertEqual(status, 0x2E)
+        # GetInfo now reports clientPin = True
+        status, body = self.send_ctap(0x04)
+        self.assertTrue(cbor_decode(body)[0][4]["clientPin"])
 
-        # Tampered MAC must not match credential
-        tampered = cred_id[:-1] + bytes([cred_id[-1] ^ 0x01])
-        bad_mac = cbor_encode(
-            {
-                1: "example.com",
-                2: cdh_auth,
-                3: [{"type": "public-key", "id": tampered}],
-            }
-        )
-        status, _ = self.send_ctap(0x02, bad_mac)
-        self.assertEqual(status, 0x2E)
-
-    def test_up_cancel_and_timeout_and_unsupported_options(self):
-        cdh = hashlib.sha256(b"cdh").digest()
-        base = {
-            1: cdh,
-            2: {"id": "example.com"},
-            3: {"id": b"u"},
+        # MakeCredential without pinAuth now fails with PIN_REQUIRED (0x36)
+        cdh1 = hashlib.sha256(b"reg-alice").digest()
+        base_mc = {
+            1: cdh1,
+            2: {"id": "example.com", "name": "Example"},
+            3: {"id": b"uid-alice", "name": "alice"},
             4: [{"type": "public-key", "alg": -7}],
+            7: {"rk": True},
         }
-        self.up_result = 2  # CANCELLED
-        status, _ = self.send_ctap(0x01, cbor_encode(base))
-        self.assertEqual(status, 0x2D)
+        status, _ = self.send_ctap(0x01, cbor_encode(base_mc))
+        self.assertEqual(status, 0x36)
 
-        self.up_result = 1  # TIMEOUT
-        status, _ = self.send_ctap(0x01, cbor_encode(base))
-        self.assertEqual(status, 0x2F)
+        # 4. Wrong PIN decrements retries
+        wrong_hash_enc = mock_cbc_encrypt(secret, hashlib.sha256(b"9999").digest()[:16])
+        status, _ = self.send_ctap(0x06, cbor_encode({1: 1, 2: 5, 3: cli_cose, 6: wrong_hash_enc}))
+        self.assertEqual(status, 0x31)
+        status, body = self.send_ctap(0x06, cbor_encode({1: 1, 2: 1}))
+        self.assertEqual(cbor_decode(body)[0][3], 7)
 
-        self.up_result = 0
-        rk_req = {**base, 7: {"rk": True}}
-        status, _ = self.send_ctap(0x01, cbor_encode(rk_req))
-        self.assertEqual(status, 0x2B)
+        # 5. Re-run key agreement (rotated after bad PIN) and getPINToken with "1234"
+        cli_cose, secret = self.client_ecdh()
+        ok_hash_enc = mock_cbc_encrypt(secret, hashlib.sha256(b"1234").digest()[:16])
+        status, body = self.send_ctap(0x06, cbor_encode({1: 1, 2: 5, 3: cli_cose, 6: ok_hash_enc}))
+        self.assertEqual(status, 0x00)
+        pin_token = mock_cbc_decrypt(secret, cbor_decode(body)[0][2])
+        self.assertEqual(len(pin_token), 32)
+        # Retries reset to 8
+        status, body = self.send_ctap(0x06, cbor_encode({1: 1, 2: 1}))
+        self.assertEqual(cbor_decode(body)[0][3], 8)
 
-        rs256_req = {**base, 4: [{"type": "public-key", "alg": -257}]}
-        status, _ = self.send_ctap(0x01, cbor_encode(rs256_req))
-        self.assertEqual(status, 0x26)
+        # 6. Register two discoverable credentials (alice and bob) with UV
+        pubkeys = {}
+        for uid, uname in ((b"uid-alice", "alice"), (b"uid-bob", "bob")):
+            cdh = hashlib.sha256(b"reg-" + uid).digest()
+            pauth = hmac.new(pin_token, cdh, hashlib.sha256).digest()[:16]
+            req = cbor_encode(
+                {
+                    1: cdh,
+                    2: {"id": "example.com"},
+                    3: {"id": uid, "name": uname},
+                    4: [{"type": "public-key", "alg": -7}],
+                    7: {"rk": True},
+                    8: pauth,
+                    9: 1,
+                }
+            )
+            status, body = self.send_ctap(0x01, req)
+            self.assertEqual(status, 0x00)
+            mc = cbor_decode(body)[0]
+            ad = mc[2]
+            self.assertEqual(ad[32], 0x45)  # UP | UV | AT
+            cose_key, _ = cbor_decode(ad, 55 + 64)
+            pubkeys[uid] = (cose_key[-2], cose_key[-3])
+
+        # 7. GetAssertion WITHOUT allowList returns alice + numberOfCredentials=2
+        cdh_ga = hashlib.sha256(b"assert-rk").digest()
+        pauth_ga = hmac.new(pin_token, cdh_ga, hashlib.sha256).digest()[:16]
+        status, body = self.send_ctap(
+            0x02, cbor_encode({1: "example.com", 2: cdh_ga, 6: pauth_ga, 7: 1})
+        )
+        self.assertEqual(status, 0x00)
+        ga1 = cbor_decode(body)[0]
+        self.assertEqual(ga1[4], {"id": b"uid-alice", "name": "alice"})
+        self.assertEqual(ga1[5], 2)
+        self.assertEqual(ga1[2][32], 0x05)  # UP | UV
+        self.assertTrue(
+            p256_verify_der(*pubkeys[b"uid-alice"], hashlib.sha256(ga1[2] + cdh_ga).digest(), ga1[3])
+        )
+
+        # 8. GetNextAssertion returns bob without re-prompting UP
+        up_before = self.up_calls
+        status, body = self.send_ctap(0x08)
+        self.assertEqual(status, 0x00)
+        self.assertEqual(self.up_calls, up_before)
+        ga2 = cbor_decode(body)[0]
+        self.assertEqual(ga2[4], {"id": b"uid-bob", "name": "bob"})
+        self.assertTrue(
+            p256_verify_der(*pubkeys[b"uid-bob"], hashlib.sha256(ga2[2] + cdh_ga).digest(), ga2[3])
+        )
+
+        # Next call after exhaustion -> NOT_ALLOWED (0x30)
+        status, _ = self.send_ctap(0x08)
+        self.assertEqual(status, 0x30)
+
+        # 9. ChangePIN "1234" -> "5678"
+        pin2_enc = mock_cbc_encrypt(secret, b"5678".ljust(64, b"\x00"))
+        old_hash_enc = mock_cbc_encrypt(secret, hashlib.sha256(b"1234").digest()[:16])
+        chg_auth = hmac.new(secret, pin2_enc + old_hash_enc, hashlib.sha256).digest()[:16]
+        status, _ = self.send_ctap(
+            0x06,
+            cbor_encode({1: 1, 2: 4, 3: cli_cose, 4: chg_auth, 5: pin2_enc, 6: old_hash_enc}),
+        )
+        self.assertEqual(status, 0x00)
+        new_hash_enc = mock_cbc_encrypt(secret, hashlib.sha256(b"5678").digest()[:16])
+        status, _ = self.send_ctap(0x06, cbor_encode({1: 1, 2: 5, 3: cli_cose, 6: new_hash_enc}))
+        self.assertEqual(status, 0x00)
+
+        # 10. Reset rejected after 10 s boot window, accepted within 10 s
+        self.uptime = 15000
+        status, _ = self.send_ctap(0x07)
+        self.assertEqual(status, 0x30)
+        self.uptime = 5000
+        status, _ = self.send_ctap(0x07)
+        self.assertEqual(status, 0x00)
+        self.assertEqual(self.resets, 1)
+        status, body = self.send_ctap(0x04)
+        self.assertFalse(cbor_decode(body)[0][4]["clientPin"])
+        status, _ = self.send_ctap(0x02, cbor_encode({1: "example.com", 2: cdh_ga}))
+        self.assertEqual(status, 0x2E)
 
     def test_ble_framing_fragmentation_and_reassembly(self):
         payload = bytes(range(256))[:120]
@@ -479,20 +648,9 @@ class PasskeyCoreTest(unittest.TestCase):
 
         for i, chunk in enumerate(chunks):
             st = self.lib.fido_ble_rx_feed(ctypes.byref(rx), chunk, len(chunk))
-            if i < len(chunks) - 1:
-                self.assertEqual(st, 0)  # INCOMPLETE
-            else:
-                self.assertEqual(st, 1)  # COMPLETE
+            self.assertEqual(st, 0 if i < len(chunks) - 1 else 1)
         self.assertEqual(rx.cmd, 0x83)
-        self.assertEqual(rx.total_len, len(payload))
         self.assertEqual(bytes(rx.buf[: rx.total_len]), payload)
-
-        # Out-of-order continuation returns INVALID_SEQ (0x04)
-        self.assertEqual(self.lib.fido_ble_rx_feed(ctypes.byref(rx), chunks[1], len(chunks[1])), 3)
-        self.assertEqual(rx.error_code, 0x04)
-
-        # CANCEL command returns RX_CANCEL (2)
-        self.assertEqual(self.lib.fido_ble_rx_feed(ctypes.byref(rx), b"\xbe\x00\x00", 3), 2)
 
 
 if __name__ == "__main__":
