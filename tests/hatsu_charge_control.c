@@ -493,12 +493,13 @@ static void test_qi(void) {
         regs[8] = 0x5d;
         step(500);
         assert(!armed && live.mode == STOPPING);
-        assert(hatsu_charge_display_get() == HATSU_CHARGE_GREEN);
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+        enum hatsu_charge_display full = firmware_default ? HATSU_POWERED : HATSU_CHARGE_GREEN;
+        assert(hatsu_charge_display_get() == full);
         regs[8] = 0x45;
         step(56000);
-        assert(live.mode == DONE && hatsu_charge_display_get() == HATSU_CHARGE_GREEN);
-#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
-        assert(hatsu_qi_keep_awake());
+        assert(live.mode == DONE && hatsu_charge_display_get() == full);
+        assert(hatsu_qi_keep_awake() == !firmware_default);
 #endif
         unplug();
         assert(hatsu_charge_display_get() == HATSU_ON_BATTERY);
@@ -537,13 +538,19 @@ static void test_limit(void) {
         mock_mv = 4043;
         step(500);
         assert(!armed && live.mode == STOPPING && regs[1] == INHIBIT && limit_stopped);
+        assert(hatsu_charge_display_get() == HATSU_POWERED);
         mock_mv = 3880;
-        step(56000);
-        assert(live.mode == DONE && hatsu_charge_display_get() == HATSU_CHARGE_GREEN);
-        assert(!hatsu_charge_active());
+        for (int i = 0; i < 109; i++) {
+            step(500);
+            assert(live.mode == STOPPING && hatsu_qi_keep_awake() == !!use_qi);
+        }
+        step(500);
+        step(2500);
+        assert(live.mode == DONE && hatsu_charge_display_get() == HATSU_POWERED);
+        assert(!hatsu_charge_active() && !hatsu_qi_keep_awake());
         uint8_t response[22];
         assert(read_control(NULL, NULL, response, sizeof(response), 0) == 22);
-        assert(response[21] & BIT(6));
+        assert((response[21] & BIT(6)) && !(response[20] & (BIT(6) | BIT(4))));
         unplug();
         assert(!limit_stopped && hatsu_charge_display_get() == HATSU_ON_BATTERY);
     }
@@ -569,7 +576,10 @@ static void test_limit(void) {
     regs[8] = 0x44;
     regs[10] = 0x80;
     step(1000);
-    assert(!armed && hatsu_charge_display_get() == HATSU_CHARGE_GREEN);
+    assert(!armed &&
+           hatsu_charge_display_get() == (firmware_default ? HATSU_POWERED : HATSU_CHARGE_GREEN));
+    step(56000);
+    assert(!armed && hatsu_qi_keep_awake() == !firmware_default);
 }
 
 static bool zmk_usb_is_powered(void) { return usb; }
@@ -600,6 +610,17 @@ static void test_idle_power(void) {
     assert(!zmk_usb_is_powered());
     step(0);
     assert(!armed && live.mode == LOCKED && !zmk_usb_is_powered());
+    qi_start();
+    assert(CMD("limit:\x01") == 7);
+    save_limit(NULL);
+    mock_mv = 4043;
+    step(500);
+    assert(!armed && zmk_usb_is_powered());
+    step(56000);
+    step(2500);
+    assert(live.mode == DONE && !zmk_usb_is_powered());
+    assert(CMD("limit:\x00") == 7);
+    save_limit(NULL);
 }
 #endif
 

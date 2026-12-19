@@ -303,8 +303,9 @@ The first flag is the Qi sleep guard. It can be set while the keyboard is idle.
 
 On the automatic left build, the green bar pulses throughout the Qi startup
 check and charging, including idle. On USB it pulses during active charging.
-Even at 0% one LED pulses. At 80% all four turn solid green for the rest
-of that connection. Charging can continue while green. Check the charger
+Even at 0% one LED pulses. With the limit off, all four turn solid green
+at 80% for the rest of that connection. Charging can continue while green.
+With the limit on, the bar goes dark at the cutoff. Check the charger
 phase or BLE charging flag for actual charging activity.
 The battery key and layer colors still take priority while typing. On battery,
 the existing red and green thresholds apply while active and idle stays dark.
@@ -329,6 +330,12 @@ write, storage error and whether this session stopped at the limit (`capped`).
 The controller applies a change after the flash write succeeds. A limit
 stop applies to both USB and Qi and requires a fresh battery-to-power
 transition to charge again, even if the limit is then disabled.
+
+At cutoff the controller turns off the bar and verifies that charging
+stays off for 55 seconds. On Qi it then lets the sleep guard expire.
+The usual one-hour inactivity timer keeps counting from the last input.
+If it already elapsed, the keyboard can sleep while still on the pad.
+USB retains ZMK's normal wired power policy.
 
 The indicator and cutoff use fresh CW2015 voltage samples with
 [ZMK's lithium voltage estimate](https://github.com/zmkfirmware/zmk/blob/main/app/src/battery.c).
