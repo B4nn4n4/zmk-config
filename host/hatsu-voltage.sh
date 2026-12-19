@@ -110,8 +110,14 @@ case "$1" in
                 "$((flags & 1))" "${policies[(flags >> 1) & 3]}" "$((flags >> 3 & 1))" \
                 "$((flags >> 4 & 1))" "$((flags >> 5 & 1))" "$((flags >> 6 & 1))"
         fi
-        printf ' REG09 capture=%02X/%02X probe=%02X watchdog=%d\n' \
-            "$history" "$fault" "$probe" "$kicks"
+        # Older frames leave both capture bits clear and lack byte validity.
+        case $((probe & 0xa0)) in
+            128) printf ' REG09 capture=unavailable' ;;
+             32) printf ' REG09 capture=%02X/unavailable' "$history" ;;
+            160) printf ' REG09 capture=%02X/%02X' "$history" "$fault" ;;
+              *) printf ' REG09 capture=unknown' ;;
+        esac
+        printf ' probe=%02X watchdog=%d\n' "$((probe & ~0xa0))" "$kicks"
         exit 0 ;;
 esac
 if [[ -v command_bytes[0] ]]; then

@@ -88,6 +88,15 @@ enum mode {
 };
 enum reason { OK, IO, PIN_ERROR, POWER, CELL, FAULT, CONFIG_ERROR, PHASE_ERROR, TIMEOUT, STALLED };
 enum command { NONE, VERIFY, START, STOP, TEST_QI };
+enum sample_result { SAMPLE_IO, SAMPLE_BAD_PROFILE, SAMPLE_NO_VOLTAGE, SAMPLE_OK };
+
+/* REG08 bits 7 and 5 are zero in every successful probe. Use those bits
+ * in the wire probe byte to describe REG09 without extending the frame. */
+enum fault_capture {
+    CAPTURE_ABSENT = BIT(7),
+    CAPTURE_HISTORY = BIT(5),
+    CAPTURE_PAIR = BIT(7) | BIT(5),
+};
 
 /* Single ATT packet. All multibyte values use little-endian wire order. */
 struct status {
@@ -96,11 +105,12 @@ struct status {
 };
 BUILD_ASSERT(sizeof(struct status) == 20);
 
-static struct status live, published;
+static struct status live, published = {.probe_phase = CAPTURE_ABSENT};
 static struct k_spinlock lock;
 static atomic_t request, expired, charging, display, session_active;
 static int64_t entered, next_kick;
 static bool reached_high, limit_stopped;
+static enum fault_capture fault_capture = CAPTURE_ABSENT;
 
 enum hatsu_charge_display hatsu_charge_display_get(void) { return atomic_get(&display); }
 bool hatsu_charge_active(void) { return atomic_get(&charging) != 0; }
@@ -220,34 +230,52 @@ static bool set_reg(uint8_t reg, uint8_t value) {
     return actual == (reg == 1 ? value & ~WATCHDOG_RESET : value);
 }
 
-static uint16_t millivolts(void) {
+static bool read_voltage(uint16_t *mv) {
     struct sensor_value v;
     if (!device_is_ready(gauge) || sensor_sample_fetch_chan(gauge, SENSOR_CHAN_VOLTAGE) ||
         sensor_channel_get(gauge, SENSOR_CHAN_VOLTAGE, &v)) {
-        return 0;
+        return false;
     }
-    return v.val1 * 1000 + v.val2 / 1000;
+    *mv = v.val1 * 1000 + v.val2 / 1000;
+    return true;
 }
 
 /* REG09 is intentionally absent. Only the preflight and fault paths
  * consume fault history. Never use a partial snapshot to enable the gate. */
-static bool sample(void) {
+static enum sample_result sample(void) {
     live.valid = 0;
     live.high = pin_high();
-    sys_put_le16(millivolts(), live.mv);
+    uint16_t mv = 0;
+    bool voltage_ok = read_voltage(&mv);
+    sys_put_le16(mv, live.mv);
     uint8_t reg6, reg7;
     if (!identified() || !read_reg(8, &live.status) || !read_reg(10, &live.power) ||
         !read_reg(0, &live.input) || !read_reg(1, &live.config) || !read_reg(2, &live.current) ||
         !read_reg(3, &live.preterm) || !read_reg(4, &live.target) || !read_reg(5, &live.timer) ||
         !read_reg(6, &reg6) || !read_reg(7, &reg7)) {
-        return false;
+        return SAMPLE_IO;
     }
-    live.valid = 1;
-    return reg6 == 0x66 && reg7 == 0x4c && live.timer == 0x9f && live.target == 0x58 &&
-           (live.config & ~CHARGE_ENABLE) == INHIBIT;
+    live.valid = voltage_ok;
+    if (reg6 != 0x66 || reg7 != 0x4c || live.timer != 0x9f || live.target != 0x58 ||
+        (live.config & ~CHARGE_ENABLE) != INHIBIT)
+        return SAMPLE_BAD_PROFILE;
+    return voltage_ok ? SAMPLE_OK : SAMPLE_NO_VOLTAGE;
 }
 
-static bool fault_pair(void) { return read_reg(9, &live.history) && read_reg(9, &live.fault); }
+static bool fault_pair(void) {
+    uint8_t value;
+    fault_capture = CAPTURE_ABSENT;
+    live.history = live.fault = 0;
+    if (!read_reg(9, &value))
+        return false;
+    live.history = value;
+    fault_capture = CAPTURE_HISTORY;
+    if (!read_reg(9, &value))
+        return false;
+    live.fault = value;
+    fault_capture = CAPTURE_PAIR;
+    return true;
+}
 
 static enum reason health(void) {
     uint16_t mv = sys_get_le16(live.mv);
@@ -320,6 +348,11 @@ static bool handle_pending_stop(void) {
     return true;
 }
 
+static void record_high(uint16_t mv) {
+    if (mv <= 4250 && charge_percent(mv) >= 80)
+        reached_high = true;
+}
+
 #ifdef CONFIG_HATSU_QI_AUTO_CHARGE
 static bool stop_at_limit(uint16_t mv) {
     if (!hatsu_limit_enabled() || charge_percent(mv) < 80 || health() != OK)
@@ -330,11 +363,23 @@ static bool stop_at_limit(uint16_t mv) {
 }
 #endif
 
+static bool check_start_voltage(uint16_t mv) {
+    if (mv < (automatic ? RECHARGE_MV : 4208))
+        return true;
+    if (automatic)
+        stop_session();
+    else
+        fail(CELL);
+    return false;
+}
+
 static void begin(bool probe) {
     if (!live.high || PHASE(live.status) || health() != OK) {
         fail(!live.high ? PIN_ERROR : PHASE_ERROR);
         return;
     }
+    if (!check_start_voltage(sys_get_le16(live.mv)))
+        return;
     if (!fault_pair()) {
         fail(IO);
         return;
@@ -353,8 +398,12 @@ static void begin(bool probe) {
         return;
     }
     next_kick = 0;
-    if (!service_watchdog() || !sample() || !matches(probe)) {
+    if (!service_watchdog()) {
         fail(CONFIG_ERROR);
+        return;
+    }
+    if (sample() != SAMPLE_OK || !matches(probe)) {
+        fail(live.valid ? CONFIG_ERROR : IO);
         return;
     }
     if (handle_pending_stop())
@@ -363,11 +412,15 @@ static void begin(bool probe) {
         fail(CONFIG_ERROR);
         return;
     }
+    uint16_t mv = sys_get_le16(live.mv);
+    record_high(mv);
 #ifdef CONFIG_HATSU_QI_AUTO_CHARGE
     /* Configuration and readback took another voltage sample. */
-    if (stop_at_limit(sys_get_le16(live.mv)))
+    if (stop_at_limit(mv))
         return;
 #endif
+    if (!check_start_voltage(mv))
+        return;
     unsigned int key = irq_lock();
     if (source_ready() && pin_high() && !(NRF_P1->OUT & BIT(PIN)) && !atomic_get(&expired) &&
         atomic_get(&request) != STOP) {
@@ -391,10 +444,11 @@ static bool battery_only(void) {
         return false;
 #endif
 
-    uint16_t mv = millivolts();
+    uint16_t mv;
     uint8_t power, status;
-    return mv >= 3100 && mv < RECHARGE_MV && identified() && read_reg(10, &power) &&
-           read_reg(8, &status) && !(power & BIT(7)) && !(status & 0xfc) && !vbus();
+    return read_voltage(&mv) && mv >= 3100 && mv < RECHARGE_MV && identified() &&
+           read_reg(10, &power) && read_reg(8, &status) && !(power & BIT(7)) && !(status & 0xfc) &&
+           !vbus();
 }
 
 /* Only a sample taken on battery can arm an automatic start. A boot with
@@ -433,8 +487,15 @@ static bool possible_qi_removal(void) {
 }
 
 static void check_qi_loss(void) {
-    if (atomic_get(&expired) || k_uptime_get() - entered > 1000 || !wireless_only() || !sample() ||
-        !live.high || live.config != INHIBIT || live.input != IDLE_BUDGET || (live.status & 0xfe) ||
+    if (atomic_get(&expired) || k_uptime_get() - entered > 1000 || !wireless_only()) {
+        fail(POWER);
+        return;
+    }
+    if (sample() != SAMPLE_OK) {
+        fail(live.valid ? POWER : IO);
+        return;
+    }
+    if (!live.high || live.config != INHIBIT || live.input != IDLE_BUDGET || (live.status & 0xfe) ||
         (live.power & 0xfc) || sys_get_le16(live.mv) < 3100 || sys_get_le16(live.mv) > 4250 ||
         !wireless_only()) {
         fail(POWER);
@@ -465,8 +526,9 @@ static void check_receiver(void) {
 #ifdef CONFIG_HATSU_QI_WAKE
     battery_seen = sampled_power && !(power & 0xfc);
 #endif
-    if (sampled_power && (power & BIT(7)) && sample() && live.high && !PHASE(live.status) &&
-        wireless_only() && (live.status & 0xe6) == 0x44 && (live.power & 0xc4) == 0x80) {
+    if (sampled_power && (power & BIT(7)) && sample() == SAMPLE_OK && live.high &&
+        !PHASE(live.status) && wireless_only() && (live.status & 0xe6) == 0x44 &&
+        (live.power & 0xc4) == 0x80) {
 #ifdef CONFIG_HATSU_QI_WAKE
         /* health() requires an already selected source. Qualify the cell
          * here, then run all normal health checks with Qi selected. */
@@ -537,7 +599,10 @@ static void tick(void) {
     }
     if (live.mode == LOCKED) {
         pin_off();
-        if (sample() && ((live.config & CHARGE_ENABLE) || PHASE(live.status))) {
+        /* Charger readback can still confirm software inhibit if the gauge failed. */
+        enum sample_result result = sample();
+        if ((result == SAMPLE_OK || result == SAMPLE_NO_VOLTAGE) &&
+            ((live.config & CHARGE_ENABLE) || PHASE(live.status))) {
             set_reg(1, INHIBIT);
         }
         return;
@@ -563,7 +628,7 @@ static void tick(void) {
         if (cmd == STOP)
             return;
     }
-    if (!sample()) {
+    if (sample() != SAMPLE_OK) {
         fail(live.valid ? CONFIG_ERROR : IO);
         return;
     }
@@ -576,15 +641,7 @@ static void tick(void) {
     }
     const int phase = PHASE(live.status);
     uint16_t mv = sys_get_le16(live.mv);
-    if (mv <= 4250 && charge_percent(mv) >= 80)
-        reached_high = true;
-#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
-    /* Stop before the probe too. A drop in terminal voltage after stopping
-     * must never toggle charging back on during this connection. */
-    if ((live.mode == ARMED || live.mode == QI_PRESENT || atomic_get(&session_active)) &&
-        stop_at_limit(mv))
-        return;
-#endif
+    record_high(mv);
     if (live.mode == NO_USB || live.mode == ARMED || live.mode == QI_PRESENT) {
         if (live.mode == QI_PRESENT) {
             enum reason error = health();
@@ -595,6 +652,12 @@ static void tick(void) {
             if (!auto_qi && cmd != TEST_QI)
                 return;
         }
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+        /* Stop before the probe too. A drop in terminal voltage after stopping
+         * must never toggle charging back on during this connection. */
+        if (live.mode != NO_USB && !phase && stop_at_limit(mv))
+            return;
+#endif
         if (!set_reg(1, INHIBIT) || !set_reg(0, IDLE_BUDGET)) {
             fail(IO);
             return;
@@ -608,21 +671,13 @@ static void tick(void) {
         return;
     }
     if (automatic &&
-        ((live.mode == SETTLING && elapsed >= SOURCE_SETTLE_MS) || live.mode == READY)) {
-        if (sys_get_le16(live.mv) >= RECHARGE_MV) {
-            stop_session();
-            return;
-        }
+        ((live.mode == SETTLING && elapsed >= SOURCE_SETTLE_MS) || live.mode == READY))
         cmd = live.mode == SETTLING ? VERIFY : START;
-    }
-    if ((cmd == VERIFY || cmd == START) && sys_get_le16(live.mv) >= 4208) {
-        fail(CELL);
-        return;
-    }
-    if (running || live.mode == VERIFYING || cmd == VERIFY || cmd == START) {
+    bool profile_active = running || live.mode == VERIFYING;
+    if (profile_active || cmd == VERIFY || cmd == START) {
         enum reason error = health();
 #ifdef HATSU_HAS_QI
-        if (error == POWER && (running || live.mode == VERIFYING) && possible_qi_removal()) {
+        if (error == POWER && profile_active && possible_qi_removal()) {
             stop_session();
             if (live.mode == STOPPING) {
                 if (!fault_pair())
@@ -640,20 +695,43 @@ static void tick(void) {
             return;
         }
     }
-    if (running || live.mode == VERIFYING) {
+    if (profile_active) {
         /* Watchdog service must not consume REG09. A reset changes the
          * validated profile. Power, thermal and phase errors stop the gate
          * before the fault handler retrieves the latched and current pair. */
-        if (!matches(live.mode != CHARGING) || !service_watchdog()) {
+        if (!matches(live.mode != CHARGING)) {
+            fail(CONFIG_ERROR);
+            return;
+        }
+        bool expected_phase = live.mode == VERIFYING ? phase == 0 : phase != 0;
+        if (live.mode == PROBING && phase == 3)
+            expected_phase = false;
+        if (elapsed >= 1000 && !expected_phase) {
+            fail(PHASE_ERROR);
+            return;
+        }
+        if (live.mode == CHARGING && phase != 3 && elapsed >= SESSION_MS) {
+            fail(TIMEOUT);
+            return;
+        }
+    } else if (phase && (live.mode != STOPPING || elapsed >= 1000)) {
+        fail(PHASE_ERROR);
+        return;
+    }
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+    /* Check for faults first and release the gate before watchdog service. */
+    if (atomic_get(&session_active) && stop_at_limit(mv))
+        return;
+#endif
+    if (profile_active) {
+        if (!service_watchdog()) {
             fail(CONFIG_ERROR);
             return;
         }
         if (live.mode == VERIFYING) {
             /* Prove that the pin alone inhibits charging with CHG_CONFIG=1.
              * Hold past the old 40 s failure while still servicing the watchdog. */
-            if (phase && elapsed >= 1000)
-                fail(PHASE_ERROR);
-            else if (!phase && elapsed >= CHECK_HOLD_MS) {
+            if (!phase && elapsed >= CHECK_HOLD_MS) {
                 if (!set_reg(1, INHIBIT))
                     fail(IO);
                 else
@@ -663,10 +741,6 @@ static void tick(void) {
         }
         if (phase == 3 && live.mode == CHARGING) {
             stop_session();
-            return;
-        }
-        if (elapsed >= 1000 && phase != 1 && phase != 2) {
-            fail(PHASE_ERROR);
             return;
         }
         if (live.mode == PROBING) {
@@ -683,10 +757,6 @@ static void tick(void) {
             return;
         }
 #endif
-        if (elapsed >= SESSION_MS) {
-            fail(TIMEOUT);
-            return;
-        }
         /* Never reassert a gate released by the deadline or an explicit stop. */
         unsigned int key = irq_lock();
         if (!atomic_get(&expired) && NRF_P1->PIN_CNF[PIN] == SINK_LOW &&
@@ -694,10 +764,6 @@ static void tick(void) {
             k_timer_start(&gate_timer, K_MSEC(2500), K_NO_WAIT);
         }
         irq_unlock(key);
-        return;
-    }
-    if (phase && (live.mode != STOPPING || elapsed >= 1000)) {
-        fail(PHASE_ERROR);
         return;
     }
     if (live.config != INHIBIT && !set_reg(1, INHIBIT)) {
@@ -810,6 +876,7 @@ static void poll_charge(struct k_work *work) {
         qi_awake_until = 0;
 #endif
     published = live;
+    published.probe_phase |= fault_capture;
     published_at = now;
 #ifdef CONFIG_HATSU_QI_AUTO_CHARGE
     published_limit_stop = limit_stopped;
