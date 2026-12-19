@@ -61,6 +61,49 @@ config HATSU_BLE_VOLTAGE_DEBUG
       The standard Hatsu left build keeps Studio and uses the same encrypted
       voltage and charger reads as the left USB logging builds.
 
+config HATSU_USB_CHARGER
+    bool "Managed Hatsu USB charging"
+    depends on USB_DEVICE_STACK && CW2015 && ZMK_BLE
+    depends on (BOARD_HATSU_LEFT_NRF52840_ZMK && HATSU_BLE_VOLTAGE_DEBUG && ZMK_USB) || \
+               (BOARD_HATSU_RIGHT_NRF52840_ZMK && ZMK_SPLIT_BATTERY_TELEMETRY && !ZMK_SPLIT_ROLE_CENTRAL)
+    depends on !HATSU_P109_TEST
+    help
+      Use the SGM41511 and P1.09 with an enumerated USB host.
+      The right uses automatic charging only. Encrypted manual controls
+      are available on the left diagnostic builds.
+
+config HATSU_USB_AUTO_CHARGE
+    bool "Start USB charging after a battery-to-USB transition"
+    depends on HATSU_USB_CHARGER
+    help
+      Run the stop check and charge once per physical connection to a
+      configured USB host. Requires a valid battery-only sample first.
+      The left also accepts an encrypted Bluetooth stop request.
+
+config HATSU_QI_AUTO_CHARGE
+    bool "Start Qi charging after a battery-to-pad transition"
+    depends on HATSU_USB_AUTO_CHARGE && !HATSU_QI_TEST
+    help
+      Require both wired indicators low and power good from the SGM41511.
+      Perform the same probe and stop check as USB. Pad removal, a cable,
+      sleep or a stop request ends the session. Bluetooth is optional.
+
+config HATSU_CHARGE_LIMIT_80
+    bool "Default to an 80 percent charging limit on Hatsu"
+    depends on HATSU_QI_AUTO_CHARGE
+    default n
+    help
+      Stop managed USB and Qi charging at 80 percent estimated from voltage.
+      An encrypted Bluetooth setting can override this default across boots.
+      Removing power and reconnecting is required after a limit stop.
+
+config HATSU_QI_WAKE
+    bool "Wake Hatsu via P0.04 after sleeping on battery"
+    depends on HATSU_QI_AUTO_CHARGE && ZMK_SLEEP && !HATSU_QI_PIN_TRACE
+    help
+      Use the charger interrupt as a GPIO wake source. Only carry battery
+      qualification through a marked System OFF wake with fresh Qi power.
+
 config ZMK_CHARGE_STATE_REPORTING
     bool "Report USB charge state to the BLE host (BAS 1.1 Battery Level Status)"
     depends on ZMK_BLE && BT_BAS && USB_DEVICE_STACK
@@ -73,7 +116,7 @@ config ZMK_CHARGE_STATE_REPORTING
       is why this is needed at all.
 
 config ZMK_SPLIT_BATTERY_TELEMETRY
-    bool "Send split battery level and wired-power state over a dedicated input channel"
+    bool "Send split battery level and charging state over a dedicated input channel"
     default y if DT_HAS_ZMK_SPLIT_BATTERY_SOURCE_ENABLED
     depends on DT_HAS_ZMK_SPLIT_BATTERY_SOURCE_ENABLED
     depends on ZMK_SPLIT && ZMK_SPLIT_BLE && ZMK_BATTERY_REPORTING && SOC_NRF52840
@@ -82,8 +125,8 @@ config ZMK_SPLIT_BATTERY_TELEMETRY
       Sends private MSC packets from a virtual input source through input-split
       reg 254. No input listener is attached, so telemetry cannot generate
       key or pointer reports. The central caches one peripheral with a timeout.
-      Charging is inferred from raw USB VBUS, not charge current or Qi state;
-      the board's VBUS wiring must be verified on hardware. Keymaps opt in by
+      Managed Hatsu peripherals report charger phase. Other boards infer
+      wired power from raw VBUS and require hardware verification. Keymaps opt in by
       including telemetry/split_battery.dtsi. Reset builds disable BLE telemetry
       but can retain these nodes, so the inert virtual source device must still
       be compiled based on DT presence rather than this runtime option.

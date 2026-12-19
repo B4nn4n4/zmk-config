@@ -33,6 +33,9 @@ DEVICE_DT_DEFINE(TELEMETRY_SOURCE, NULL, NULL, NULL, NULL, POST_KERNEL,
 #include <zmk/events/split_battery_state_changed.h>
 #include <zmk/split_battery.h>
 #include <zmk/workqueue.h>
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+#include "hatsu_charge_limit.h"
+#endif
 
 #define TELEMETRY_PROXY DT_NODELABEL(split_battery_proxy)
 #define TELEMETRY_REG 254
@@ -205,6 +208,37 @@ BT_CONN_CB_DEFINE(split_battery_conn_callbacks) = {
     .disconnected = telemetry_disconnected,
 };
 
+static void send_session_command(uint32_t nonce, uint32_t command) {
+    struct zmk_behavior_binding binding = {
+        .behavior_dev = DEVICE_DT_NAME(DT_NODELABEL(split_battery_session)),
+        .param1 = nonce,
+        .param2 = command,
+    };
+    struct zmk_behavior_binding_event event = {.timestamp = k_uptime_get()};
+    zmk_split_central_invoke_behavior(0, &binding, event, true);
+}
+
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+/* Re-send the saved policy after reconnect, on change and occasionally
+ * after queue loss. The peer avoids writing unchanged settings to flash. */
+static void sync_charge_limit(uint32_t nonce) {
+    static uint32_t last_nonce;
+    static uint8_t last_policy;
+    static int64_t next_sync;
+    uint8_t status = hatsu_limit_status();
+    if (status & (BIT(4) | BIT(5)))
+        return;
+    uint8_t policy = (status >> 1) & 3;
+    int64_t now = k_uptime_get();
+    if (nonce != last_nonce || policy != last_policy || now >= next_sync) {
+        send_session_command(nonce, HATSU_SPLIT_LIMIT_MAGIC | policy);
+        last_nonce = nonce;
+        last_policy = policy;
+        next_sync = now + 3 * HEARTBEAT_MS;
+    }
+}
+#endif
+
 static void telemetry_tick(struct k_work *work) {
     k_spinlock_key_t key = k_spin_lock(&peer_lock);
     bool expired = peer_available && k_uptime_get() - peer_sample_ms >= PEER_TTL_MS;
@@ -212,23 +246,24 @@ static void telemetry_tick(struct k_work *work) {
         peer_available = false;
     }
     bool needs_session = peer_conn != NULL && !peer_available;
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+    bool can_sync = peer_conn != NULL && peer_available;
+#endif
     uint32_t nonce = peer_session;
     k_spin_unlock(&peer_lock, key);
     if (expired) {
         queue_peer_changed();
     }
     if (needs_session) {
-        struct zmk_behavior_binding binding = {
-            .behavior_dev = DEVICE_DT_NAME(DT_NODELABEL(split_battery_session)),
-            .param1 = nonce,
-            .param2 = ZMK_SPLIT_BATTERY_SESSION_MAGIC,
-        };
-        struct zmk_behavior_binding_event event = {.timestamp = k_uptime_get()};
         /* Discovery/command queues may not be ready on connect. Retry each second
          * until a matching echo arrives, not merely until queue acceptance.
          */
-        zmk_split_central_invoke_behavior(0, &binding, event, true);
+        send_session_command(nonce, ZMK_SPLIT_BATTERY_SESSION_MAGIC);
     }
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+    if (can_sync)
+        sync_charge_limit(nonce);
+#endif
 
     k_work_schedule_for_queue(zmk_workqueue_lowprio_work_q(), &telemetry_work, K_MSEC(POLL_MS));
 }
@@ -238,9 +273,21 @@ static void telemetry_tick(struct k_work *work) {
 #include <hal/nrf_power.h>
 #include <zmk/battery.h>
 #include <zmk/events/split_peripheral_status_changed.h>
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+#include <zmk/hatsu_charger.h>
+#endif
 
 static struct k_spinlock session_lock;
 static uint32_t session_nonce;
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+bool hatsu_split_set_limit(uint32_t nonce, uint8_t policy) {
+    k_spinlock_key_t key = k_spin_lock(&session_lock);
+    bool current = nonce != 0 && nonce == session_nonce;
+    k_spin_unlock(&session_lock, key);
+    return current && policy <= LIMIT_OFF && hatsu_limit_request((enum hatsu_limit_policy)policy);
+}
+#endif
+
 /* Only telemetry_work owns last-sent state, including across session changes. */
 static uint32_t last_sent_nonce;
 static uint32_t last_sent_packet;
@@ -283,12 +330,16 @@ static void telemetry_tick(struct k_work *work) {
         return;
     }
     const uint8_t level = zmk_battery_state_of_charge();
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+    const bool charging = hatsu_charge_active();
+#else
     /*
      * Raw VBUS bypasses the split peripheral's disabled ZMK_USB stack.
      * Wiring on these boards is unverified: this is wired-power inference,
      * not proof of charging, charge current, or Qi detection.
      */
     const bool charging = nrf_power_usbregstatus_vbusdet_get(NRF_POWER);
+#endif
     const uint32_t packet = (nonce << 16) | PACKET_TAG | level | (charging ? PACKET_CHARGING : 0U);
     const int64_t now = k_uptime_get();
 
