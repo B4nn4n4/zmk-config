@@ -71,6 +71,16 @@ esac
     def test_voltage_unchanged(self):
         self.assertEqual(self.read([]).stdout, "3277 mV\n")
 
+    def test_qi_test(self):
+        frame = [12, 0, 1] + [0] * 17
+        result = self.read(frame + [4], "--control")
+        self.assertIn("qi-present", result.stdout)
+        self.assertIn("VBUS=0 P0.05=0 Qi-test-source=1", result.stdout)
+        self.assertNotIn("Qi-test-source", self.read(frame, "--control").stdout)
+        self.assertNotEqual(self.read(frame + [4, 0], "--control").returncode, 0)
+        self.assertIn("WriteValue aya{sv} 7 113 105 45 116 101 115 116",
+                      self.read([], "--qi-test").stdout)
+
     def test_pulse_status(self):
         data = [2, 69, 69, 85, 85, 69, 128, 20, 0, 129, 2, 1, 189, 12, 190, 12, 189, 12, 8, 7]
         result = self.read(data, "--p109")

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* Left Hatsu, SGM41511, configured USB host only. The pin must never float:
+/* Left Hatsu, SGM41511, configured USB host or supervised Qi test. The pin must never float:
  * on this board with P1.09 disconnected the charger restarted at watchdog expiry.
  * Keep a weak pull-up on the line and sink it only under a short renewable timer.
  */
@@ -18,6 +18,10 @@
 #include <zephyr/bluetooth/conn.h>
 #include <zephyr/sys/atomic.h>
 #include <zmk/workqueue.h>
+#ifdef CONFIG_HATSU_QI_TEST
+#include <zmk/activity.h>
+#include <zmk/events/activity_state_changed.h>
+#endif
 
 BUILD_ASSERT(IS_ENABLED(CONFIG_BOARD_HATSU_LEFT_NRF52840_ZMK));
 BUILD_ASSERT(CONFIG_USB_MAX_POWER == 250); /* USB 2.0 bMaxPower units are 2 mA. */
@@ -59,10 +63,11 @@ enum mode {
     LOCKED,
     ARMED,
     SETTLING,
-    REPLUG
+    REPLUG,
+    QI_PRESENT
 };
 enum reason { OK, IO, PIN_ERROR, POWER, CELL, FAULT, CONFIG_ERROR, PHASE_ERROR, TIMEOUT, STALLED };
-enum command { NONE, VERIFY, START, STOP };
+enum command { NONE, VERIFY, START, STOP, TEST_QI };
 
 /* Single ATT packet. All multibyte values use little-endian wire order. */
 struct status {
@@ -85,9 +90,36 @@ static bool configured(void) {
     return vbus() && zmk_usb_is_hid_ready() && zmk_usb_get_status() != USB_DC_SUSPEND;
 }
 
+#ifdef CONFIG_HATSU_QI_TEST
+/* R1.00.26's usb_interrupt_handler reads P0.05. Observe it as an input
+ * only. PSEL on the SGM41511 cannot distinguish USB from the receiver. */
+#define USB_SENSE 5
+/* Leave room for the last 2.5 s gate lease inside the two-minute limit. */
+#define QI_SESSION_MS 117000
+static atomic_t qi_session;
+static bool cable_pin(void) { return (NRF_P0->IN & BIT(USB_SENSE)) != 0; }
+static bool wireless_only(void) {
+    return !vbus() && !cable_pin() && zmk_activity_get_state() != ZMK_ACTIVITY_SLEEP;
+}
+static bool testing_qi(void) { return atomic_get(&qi_session) != 0; }
+#else
+static bool testing_qi(void) { return false; }
+#endif
+
+static bool source_ready(void) {
+#ifdef CONFIG_HATSU_QI_TEST
+    if (testing_qi())
+        return wireless_only();
+#endif
+    return configured();
+}
+
 static int init_gate(void) {
     pin_off();
     NRF_P1->OUTCLR = BIT(PIN);
+#ifdef CONFIG_HATSU_QI_TEST
+    NRF_P0->PIN_CNF[USB_SENSE] = 0; /* Connected input, no pull or drive. */
+#endif
     return 0;
 }
 SYS_INIT(init_gate, PRE_KERNEL_1, 50);
@@ -155,7 +187,7 @@ static enum reason health(void) {
     uint16_t mv = sys_get_le16(live.mv);
     if (!live.valid)
         return IO;
-    if (!configured() || (live.status & 0xe6) != 0x44 || (live.power & 0xc4) != 0x80)
+    if (!source_ready() || (live.status & 0xe6) != 0x44 || (live.power & 0xc4) != 0x80)
         return POWER;
     if (mv < 3100 || mv > 4250)
         return CELL;
@@ -227,7 +259,7 @@ static void begin(bool probe) {
         return;
     }
     unsigned int key = irq_lock();
-    if (configured() && pin_high() && !(NRF_P1->OUT & BIT(PIN)) && !atomic_get(&expired) &&
+    if (source_ready() && pin_high() && !(NRF_P1->OUT & BIT(PIN)) && !atomic_get(&expired) &&
         atomic_get(&request) != STOP) {
         k_timer_start(&gate_timer, K_MSEC(probe ? 1800 : 2500), K_NO_WAIT);
         NRF_P1->PIN_CNF[PIN] = SINK_LOW;
@@ -255,6 +287,10 @@ static void stop_session(void) {
 static void arm_on_battery(void) {
     if (!automatic || live.mode != NO_USB || !pin_high() || atomic_get(&expired))
         return;
+#ifdef CONFIG_HATSU_QI_TEST
+    if (!wireless_only())
+        return;
+#endif
 
     uint16_t mv = millivolts();
     uint8_t power, status;
@@ -267,10 +303,42 @@ static void arm_on_battery(void) {
     transition(ARMED);
 }
 
+#ifdef CONFIG_HATSU_QI_TEST
+/* Only a new input after a battery-only sample can offer the test. A
+ * missing USB configuration alone could also be a wall charger or suspend. */
+static void check_receiver(void) {
+    uint8_t power;
+    if (live.mode == ARMED && wireless_only() && read_reg(10, &power) && (power & BIT(7)) &&
+        sample() && live.high && !PHASE(live.status) && wireless_only() &&
+        (live.status & 0xe6) == 0x44 && (live.power & 0xc4) == 0x80) {
+        atomic_set(&qi_session, 1);
+        transition(QI_PRESENT);
+    }
+
+    if (!testing_qi())
+        return;
+    if (wireless_only() && read_reg(10, &power) && (power & BIT(7)))
+        return;
+
+    /* Stop before switching sources. Never carry a Qi request into USB. */
+    disarm();
+    atomic_set(&qi_session, 0);
+    if (live.mode != LOCKED) {
+        if (!identified() || !set_reg(1, INHIBIT) || !set_reg(0, IDLE_BUDGET))
+            fail(IO);
+        else
+            transition(NO_USB);
+    }
+}
+#endif
+
 static void tick(void) {
     enum command cmd = atomic_set(&request, NONE);
+#ifdef CONFIG_HATSU_QI_TEST
+    check_receiver();
+#endif
     int64_t elapsed = k_uptime_get() - entered;
-    if (!vbus()) {
+    if (!vbus() && !testing_qi()) {
         disarm();
         live.valid = 0;
         if (live.mode != NO_USB && live.mode != LOCKED && live.mode != ARMED) {
@@ -296,10 +364,10 @@ static void tick(void) {
      * Once SETTLING starts, losing configuration consumes this attempt. */
     if (live.mode == ARMED && !configured() && cmd != STOP)
         return;
-    if (cmd == STOP || !configured()) {
+    if (cmd == STOP || !source_ready()) {
         if (live.mode != NO_USB && live.mode != STOPPING)
             stop_session();
-        if (!configured()) {
+        if (!source_ready()) {
             live.valid = 0;
             disarm();
             if (live.mode != LOCKED)
@@ -319,12 +387,20 @@ static void tick(void) {
         return;
     }
     const int phase = PHASE(live.status);
-    if (live.mode == NO_USB || live.mode == ARMED) {
+    if (live.mode == NO_USB || live.mode == ARMED || live.mode == QI_PRESENT) {
+        if (live.mode == QI_PRESENT) {
+            if (phase || health() != OK) {
+                fail(phase ? PHASE_ERROR : health());
+                return;
+            }
+            if (cmd != TEST_QI)
+                return;
+        }
         if (!set_reg(1, INHIBIT) || !set_reg(0, IDLE_BUDGET)) {
             fail(IO);
             return;
         }
-        if (live.mode == ARMED) {
+        if (live.mode == ARMED || live.mode == QI_PRESENT) {
             atomic_set(&session_active, 1);
             transition(SETTLING);
         } else {
@@ -387,6 +463,12 @@ static void tick(void) {
             }
             return;
         }
+#ifdef CONFIG_HATSU_QI_TEST
+        if (testing_qi() && k_uptime_get() - entered >= QI_SESSION_MS) {
+            stop_session();
+            return;
+        }
+#endif
         if (elapsed >= SESSION_MS) {
             fail(TIMEOUT);
             return;
@@ -394,7 +476,7 @@ static void tick(void) {
         /* Never reassert a gate released by the deadline or an explicit stop. */
         unsigned int key = irq_lock();
         if (!atomic_get(&expired) && NRF_P1->PIN_CNF[PIN] == SINK_LOW &&
-            atomic_get(&request) != STOP && configured()) {
+            atomic_get(&request) != STOP && source_ready()) {
             k_timer_start(&gate_timer, K_MSEC(2500), K_NO_WAIT);
         }
         irq_unlock(key);
@@ -435,7 +517,8 @@ static void poll_charge(struct k_work *work) {
     published_at = now;
     k_spin_unlock(&lock, key);
 
-    bool active = live.valid && vbus() && (PHASE(live.status) == 1 || PHASE(live.status) == 2);
+    bool active = live.valid && (vbus() || testing_qi()) &&
+                  (PHASE(live.status) == 1 || PHASE(live.status) == 2);
     if (atomic_set(&charging, active) != active) {
         raise_hatsu_charge_changed((struct hatsu_charge_changed){.active = active});
     }
@@ -453,7 +536,14 @@ static ssize_t read_control(struct bt_conn *conn, const struct bt_gatt_attr *att
     k_spin_unlock(&lock, key);
     if (age >= 2500)
         return BT_GATT_ERR(BT_ATT_ERR_UNLIKELY);
+#ifdef CONFIG_HATSU_QI_TEST
+    uint8_t response[sizeof(snapshot) + 1];
+    memcpy(response, &snapshot, sizeof(snapshot));
+    response[sizeof(snapshot)] = vbus() | (cable_pin() << 1) | (testing_qi() << 2);
+    return bt_gatt_attr_read(conn, attr, buf, len, offset, response, sizeof(response));
+#else
     return bt_gatt_attr_read(conn, attr, buf, len, offset, &snapshot, sizeof(snapshot));
+#endif
 }
 
 static void request_stop(void) {
@@ -461,21 +551,23 @@ static void request_stop(void) {
     pin_off();
 }
 
-/* Only the manual test depends on a Bluetooth supervisor. Both builds
- * disarm immediately on USB loss and accept encrypted stop requests. */
+/* Automatic USB operation is independent of the Bluetooth supervisor. */
 static void disconnected(struct bt_conn *conn, uint8_t reason) {
-    if (!automatic && atomic_get(&session_active))
+    if ((!automatic || testing_qi()) && atomic_get(&session_active))
         request_stop();
 }
 BT_CONN_CB_DEFINE(charger_connections) = {.disconnected = disconnected};
 
 static int usb_event(const zmk_event_t *event) {
-    if (atomic_get(&session_active) && !configured())
+    if (atomic_get(&session_active) && !source_ready())
         request_stop();
     return ZMK_EV_EVENT_BUBBLE;
 }
 ZMK_LISTENER(hatsu_usb_gate, usb_event);
 ZMK_SUBSCRIPTION(hatsu_usb_gate, zmk_usb_conn_state_changed);
+#ifdef CONFIG_HATSU_QI_TEST
+ZMK_SUBSCRIPTION(hatsu_usb_gate, zmk_activity_state_changed);
+#endif
 
 static ssize_t write_control(struct bt_conn *conn, const struct bt_gatt_attr *attr, const void *buf,
                              uint16_t len, uint16_t offset, uint8_t flags) {
@@ -485,20 +577,26 @@ static ssize_t write_control(struct bt_conn *conn, const struct bt_gatt_attr *at
         request_stop();
         return len;
     }
-    if (automatic)
-        return BT_GATT_ERR(BT_ATT_ERR_WRITE_NOT_PERMITTED);
     enum command cmd = NONE;
-    if (len == 6 && !memcmp(buf, "verify", 6))
+    enum mode required = IDLE;
+#ifdef CONFIG_HATSU_QI_TEST
+    if (len == 7 && !memcmp(buf, "qi-test", 7) && testing_qi() && wireless_only()) {
+        cmd = TEST_QI;
+        required = QI_PRESENT;
+    }
+#endif
+    if (!automatic && len == 6 && !memcmp(buf, "verify", 6))
         cmd = VERIFY;
-    if (len == 6 && !memcmp(buf, "charge", 6))
+    if (!automatic && len == 6 && !memcmp(buf, "charge", 6)) {
         cmd = START;
-    if (!cmd || !configured())
+        required = READY;
+    }
+    if (!cmd || !source_ready())
         return BT_GATT_ERR(BT_ATT_ERR_WRITE_NOT_PERMITTED);
 
     k_spinlock_key_t key = k_spin_lock(&lock);
-    bool accepted = !updating && published.mode == (cmd == VERIFY ? IDLE : READY) &&
-                    published.valid && published.high && k_uptime_get() - published_at < 1500 &&
-                    atomic_cas(&request, NONE, cmd);
+    bool accepted = !updating && published.mode == required && published.valid && published.high &&
+                    k_uptime_get() - published_at < 1500 && atomic_cas(&request, NONE, cmd);
     if (accepted)
         atomic_set(&session_active, 1);
     k_spin_unlock(&lock, key);

@@ -22,7 +22,11 @@ typedef int k_spinlock_key_t;
 static struct device dev = {1};
 static struct {
     uint32_t OUTCLR, OUT, IN, PIN_CNF[16];
-} port;
+} port, port0;
+#define NRF_P0 (&port0)
+static int activity;
+#define ZMK_ACTIVITY_SLEEP 2
+#define zmk_activity_get_state() activity
 static bool usb, armed, suspended, stuck, no_charge, read_error;
 static int fault_reads;
 static int now, deadline, writes, fail_write, mock_mv, last_kick;
@@ -153,13 +157,18 @@ static void step(int ms) {
     port.IN = port.PIN_CNF[PIN] == PULL_UP ? BIT(PIN) : 0;
     poll_charge(NULL);
     if (port.PIN_CNF[PIN] == SINK_LOW) {
-        assert(armed && usb && !suspended && regs[1] == ENABLE && regs[3] == 0 && regs[5] == 0x9f);
+        assert(armed && (testing_qi() ? !usb && !port0.IN && !activity : usb && !suspended));
+        assert(regs[1] == ENABLE && regs[3] == 0 && regs[5] == 0x9f);
         assert(now - last_kick < 40000);
         assert(regs[2] == (live.mode == PROBING ? CHECK : FAST));
     }
 }
 #define CMD(s) write_control(NULL, NULL, s, sizeof(s) - 1, 0, 0)
 static void reset(void) {
+    port0.IN = activity = 0;
+#ifdef CONFIG_HATSU_QI_TEST
+    qi_session = 0;
+#endif
     usb = true;
     suspended = armed = stuck = no_charge = read_error = false;
     now = deadline = fault_reads = writes = fail_write = expired = request = session_active =
@@ -172,6 +181,7 @@ static void reset(void) {
     step(500);
     step(500);
     assert(live.mode == (automatic ? REPLUG : IDLE) && regs[1] == INHIBIT && !armed);
+    assert(CMD("qi-test") < 0);
 }
 static void probe(void) {
     assert(CMD("verify") == 6 && CMD("verify") < 0);
@@ -195,9 +205,12 @@ static void unplug(void) {
     usb = false;
     regs[8] = 1;
     regs[10] = 0;
-    usb_event(NULL);
-    assert(port.PIN_CNF[PIN] == PULL_UP);
+    if (!testing_qi()) {
+        usb_event(NULL);
+        assert(port.PIN_CNF[PIN] == PULL_UP);
+    }
     step(500);
+    assert(port.PIN_CNF[PIN] == PULL_UP);
     step(1000);
 }
 static void plug(void) {
@@ -319,9 +332,91 @@ static void test_auto(void) {
     step(2000);
     assert(live.mode == LOCKED && live.reason == CELL && !armed);
 }
+#ifdef CONFIG_HATSU_QI_TEST
+static void pad(void) {
+    reset();
+    unplug();
+    assert(CMD("qi-test") < 0);
+    regs[8] = 0x45;
+    regs[10] = 0x80;
+    port0.IN = BIT(USB_SENSE);
+    step(1000);
+    assert(!testing_qi() && CMD("qi-test") < 0);
+    port0.IN = 0;
+    step(1000);
+    assert(live.mode == QI_PRESENT && testing_qi() && !armed);
+    step(60000);
+    uint8_t response[21];
+    assert(read_control(NULL, NULL, response, sizeof(response), 0) == 21 && response[20] == 4);
+    assert(!armed && CMD("verify") < 0 && CMD("charge") < 0);
+    assert(CMD("qi-test") == 7 && CMD("qi-test") < 0);
+}
+static void qi_start(void) {
+    pad();
+    step(500);
+    assert(live.mode == SETTLING && !armed);
+    step(2000);
+    assert(live.mode == PROBING && armed);
+    step(1000);
+    assert(live.mode == VERIFYING && !armed);
+    for (int i = 0; i < 110; i++)
+        step(500);
+    assert(live.mode == READY && !armed);
+    step(500);
+    step(500);
+    assert(live.mode == CHARGING && armed && hatsu_charge_active());
+}
+static void test_qi(void) {
+    pad();
+    disconnected(NULL, 0);
+    step(500);
+    assert(live.mode == STOPPING && !armed);
+    qi_start();
+    int reads = fault_reads;
+    for (int i = 0; i < 240; i++)
+        step(500);
+    assert(!armed && live.mode == STOPPING && regs[1] == INHIBIT && regs[0] == 0);
+    assert(fault_reads == reads);
+    step(56000);
+    assert(live.mode == DONE && CMD("qi-test") < 0 && !hatsu_charge_active());
+    unplug();
+    assert(live.mode == ARMED && !testing_qi());
+    qi_start();
+    disconnected(NULL, 0);
+    assert(port.PIN_CNF[PIN] == PULL_UP);
+    step(500);
+    assert(!armed && live.mode == STOPPING);
+    qi_start();
+    unplug();
+    assert(!armed && live.mode == ARMED && !hatsu_charge_active());
+    qi_start();
+    usb = true;
+    usb_event(NULL);
+    assert(port.PIN_CNF[PIN] == PULL_UP);
+    step(500);
+    step(500);
+    assert(!armed && !testing_qi() && live.mode == REPLUG);
+    qi_start();
+    activity = ZMK_ACTIVITY_SLEEP;
+    usb_event(NULL);
+    assert(port.PIN_CNF[PIN] == PULL_UP);
+    step(500);
+    assert(!armed && !testing_qi());
+    qi_start();
+    port0.IN = BIT(USB_SENSE);
+    step(500);
+    assert(!armed && !testing_qi() && regs[1] == INHIBIT);
+    qi_start();
+    step(3000);
+    assert(!armed && live.mode == LOCKED);
+}
+#endif
 int main(void) {
     if (automatic) {
         test_auto();
+#ifdef CONFIG_HATSU_QI_TEST
+        test_qi();
+#endif
         return 0;
     }
     reset();
