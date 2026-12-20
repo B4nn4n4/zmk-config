@@ -128,10 +128,18 @@ static int i2c_reg_write_byte(const struct device *, uint16_t, uint8_t, uint8_t)
 #include "src/hatsu_charger.c"
 
 static bool lift_after_power_read;
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+static bool last_published_qi;
+#endif
 static int stop_during_reg = -1;
 static int preflight_mv;
 static int i2c_reg_read_byte(const struct device *d, uint16_t addr, uint8_t reg, uint8_t *v) {
     assert(d == &dev && addr == 0x6b && reg < 12);
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+    /* A reader during pad removal must still see the last complete poll. */
+    if (updating)
+        assert(hatsu_charge_is_qi() == last_published_qi);
+#endif
     if (reg == stop_during_reg) {
         stop_during_reg = -1;
         assert(write_control(NULL, NULL, "stop", 4, 0, 0) == 4);
@@ -184,7 +192,13 @@ static void step(int ms) {
         expire(NULL);
     }
     port.IN = port.PIN_CNF[PIN] == PULL_UP ? BIT(PIN) : 0;
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+    last_published_qi = hatsu_charge_is_qi();
+#endif
     poll_charge(NULL);
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+    assert(hatsu_charge_is_qi() == (hatsu_charge_active() && qi_selected()));
+#endif
     if (port.PIN_CNF[PIN] == SINK_LOW) {
         assert(armed &&
                (qi_selected() ? !usb && !(port0.IN & BIT(5)) && activity != ZMK_ACTIVITY_SLEEP

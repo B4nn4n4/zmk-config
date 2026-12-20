@@ -107,13 +107,18 @@ BUILD_ASSERT(sizeof(struct status) == 20);
 
 static struct status live, published = {.probe_phase = CAPTURE_ABSENT};
 static struct k_spinlock lock;
+/* Publish phase and source together. qi_session may change during I2C. */
+enum charge_source { CHARGE_INACTIVE, CHARGE_USB, CHARGE_QI };
 static atomic_t request, expired, charging, display, session_active;
 static int64_t entered, next_kick;
 static bool reached_high, limit_stopped;
 static enum fault_capture fault_capture = CAPTURE_ABSENT;
 
 enum hatsu_charge_display hatsu_charge_display_get(void) { return atomic_get(&display); }
-bool hatsu_charge_active(void) { return atomic_get(&charging) != 0; }
+bool hatsu_charge_active(void) { return atomic_get(&charging) != CHARGE_INACTIVE; }
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+bool hatsu_charge_is_qi(void) { return atomic_get(&charging) == CHARGE_QI; }
+#endif
 
 /* Match ZMK's lithium_ion_mv_to_pct. Its battery timer stops at idle, but
  * the controller samples the same CW2015 voltage on every powered tick. */
@@ -900,8 +905,9 @@ static void poll_charge(struct k_work *work) {
         else
             state = HATSU_POWERED;
     }
-    bool phase_changed = atomic_set(&charging, active) != active;
-    if (atomic_set(&display, state) != (int)state || phase_changed) {
+    enum charge_source source = !active ? CHARGE_INACTIVE : (qi_selected() ? CHARGE_QI : CHARGE_USB);
+    bool was_active = atomic_set(&charging, source) != CHARGE_INACTIVE;
+    if (atomic_set(&display, state) != (int)state || was_active != active) {
         raise_hatsu_charge_changed((struct hatsu_charge_changed){.active = active});
     }
     int delay = live.mode == PROBING                          ? 250
