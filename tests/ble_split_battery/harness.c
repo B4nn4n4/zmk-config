@@ -152,6 +152,13 @@ static void test_read_snapshots(void) {
     assert(n == 2);
     assert(buf[0] == 74 && buf[1] == 1);
 
+    peer_state.qi = true;
+    assert(read_peer_battery(NULL, &zzzz_split_battery.attrs[2], buf, sizeof(buf), 0) == 4);
+    assert(buf[3] == 3);
+    peer_state.charging = false;
+    assert(read_peer_battery(NULL, &zzzz_split_battery.attrs[2], buf, sizeof(buf), 0) == 4);
+    assert(buf[3] == 0);
+
     /* Out-of-range level (> 100) is withheld as unavailable. */
     peer_state = (struct zmk_split_battery_state){.level = 101, .charging = true};
     n = read_peer_battery(NULL, &zzzz_split_battery.attrs[2], buf, sizeof(buf), 0);
@@ -163,6 +170,34 @@ static void test_read_snapshots(void) {
     n = read_peer_battery(NULL, &zzzz_split_battery.attrs[2], buf, sizeof(buf), 0);
     assert(n == 4);
     assert(buf[0] == 1 && buf[1] == 0 && buf[2] == 0 && buf[3] == 0);
+}
+
+static void test_source_notifications(void) {
+    reset_state();
+    peer_battery_ccc_changed(&zzzz_split_battery.attrs[3], BT_GATT_CCC_NOTIFY);
+    const struct {
+        bool available, charging, qi;
+        uint8_t flags;
+        int calls;
+    } states[] = {
+        {true, true, false, 1, 1},
+        {true, true, true, 3, 2},
+        {true, true, true, 3, 2}, /* Unchanged Qi heartbeat. */
+        {true, true, false, 1, 3},
+        {true, false, false, 0, 4},
+        {false, false, false, 0, 5},
+    };
+    for (size_t i = 0; i < sizeof(states) / sizeof(states[0]); i++) {
+        peer_available = states[i].available;
+        peer_state = (struct zmk_split_battery_state){
+            .level = 60, .charging = states[i].charging, .qi = states[i].qi,
+        };
+        registered_listener(NULL);
+        drain_work();
+        const uint8_t expected[] = {1, peer_available, peer_available ? 60 : 0, states[i].flags};
+        assert(notify_calls == states[i].calls && last_notify_len == sizeof(expected));
+        assert(memcmp(last_notify_data, expected, sizeof(expected)) == 0);
+    }
 }
 
 static void test_notifications_lifecycle(void) {
@@ -242,6 +277,8 @@ int main(int argc, char **argv) {
         test_read_snapshots();
     } else if (strcmp(argv[1], "notifications") == 0) {
         test_notifications_lifecycle();
+    } else if (strcmp(argv[1], "sources") == 0) {
+        test_source_notifications();
     } else {
         fprintf(stderr, "unknown case: %s\n", argv[1]);
         return 2;

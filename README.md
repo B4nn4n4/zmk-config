@@ -457,10 +457,19 @@ the central half:
 
 - Service UUID: `60f554b9-ec21-443a-b22f-2eb6d9b88d27`
 - Characteristic UUID: `f22910da-805a-4335-88bc-e3053bb77382`
-- Payload (4 bytes): `version(1) available(0|1) level(0..100) charging(0|1)`
+- Payload (4 bytes): `version(1) available(0|1) level(0..100) charge_flags(0|1|3)`
+
+Bit 0 means charging and bit 1 means Qi. Test bit 0 to detect either source.
+With matching managed Hatsu firmware, 0 means idle, 1 means USB charging,
+and 3 means active Qi charging. Zen, Tractyl and unmanaged Hatsu peripherals
+infer bit 0 from VBUS and never set bit 1. USB HID reports remain unchanged.
+
+The private split tag is `0xA2` for active Qi and `0xA1` otherwise. Flash both
+halves together. Older centrals and builds without `CONFIG_HATSU_QI_AUTO_CHARGE`
+reject Qi packets. Older managed peripherals report 1 for either charging source.
 
 When the right half has not reported yet, disconnects, or exceeds the 35-second
-staleness timeout, `available` is `0` and `level`/`charging` are `0` (never
+staleness timeout, `available` is `0` and `level`/`charge_flags` are `0` (never
 fabricated as `0%` discharging). Notifications push on state changes, disconnect,
 staleness, and initial subscription, while deduplicating unchanged heartbeats.
 `settings_reset` and peripheral builds omit this service automatically.

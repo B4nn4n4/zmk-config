@@ -61,6 +61,9 @@ class BleSplitBatteryTests(unittest.TestCase):
     def test_notification_lifecycle_dedup_retry_and_resubscribe(self) -> None:
         self.run_case("notifications")
 
+    def test_notify_usb_qi_usb_idle_and_disconnect_at_fixed_level(self) -> None:
+        self.run_case("sources")
+
     def test_enabled_on_all_three_central_boards_only(self) -> None:
         for conf in (
             "config/hatsu_left.conf",

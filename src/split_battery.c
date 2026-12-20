@@ -44,10 +44,11 @@ DEVICE_DT_DEFINE(TELEMETRY_SOURCE, NULL, NULL, NULL, NULL, POST_KERNEL,
 #define PEER_TTL_MS 35000
 
 /* One event carries nonce[31:16] in code, nonce[15:0] in value[31:16].
- * The low word is protocol/version 0xA1, charging, and a seven-bit level.
+ * The low word is protocol tag 0xA1 (0xA2 for active Qi), charging, and a seven-bit level.
  * Code is private session data, not an MSC code for normal input listeners.
  */
 #define PACKET_TAG 0xA100U
+#define PACKET_TAG_QI 0xA200U
 #define PACKET_TAG_MASK 0xFF00U
 #define PACKET_CHARGING BIT(7)
 #define PACKET_LEVEL_MASK 0x7FU
@@ -129,12 +130,19 @@ static void queue_peer_changed(void) {
 static void telemetry_input(struct input_event *evt, void *user_data) {
     const uint32_t packet = (uint32_t)evt->value;
     const uint8_t level = packet & PACKET_LEVEL_MASK;
+    const uint32_t tag = packet & PACKET_TAG_MASK;
+    const bool charging = (packet & PACKET_CHARGING) != 0;
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+    const bool qi = tag == PACKET_TAG_QI && charging;
+#else
+    const bool qi = false;
+#endif
 
     const uint32_t nonce = ((uint32_t)evt->code << 16) | (packet >> 16);
 
     /* The proxy maps reg 254 to this device. Bare zero is never a valid sample. */
     if (evt->dev != DEVICE_DT_GET(TELEMETRY_PROXY) || evt->type != INPUT_EV_MSC || !evt->sync ||
-        (packet & PACKET_TAG_MASK) != PACKET_TAG || level > 100 || nonce == 0) {
+        (tag != PACKET_TAG && !qi) || level > 100 || nonce == 0) {
         return;
     }
 
@@ -142,7 +150,8 @@ static void telemetry_input(struct input_event *evt, void *user_data) {
     bool current_session = peer_conn != NULL && nonce == peer_session;
     if (current_session) {
         peer_state.level = level;
-        peer_state.charging = (packet & PACKET_CHARGING) != 0;
+        peer_state.charging = charging;
+        peer_state.qi = qi;
         peer_sample_ms = k_uptime_get();
         peer_available = true;
     }
@@ -330,7 +339,9 @@ static void telemetry_tick(struct k_work *work) {
     }
     const uint8_t level = zmk_battery_state_of_charge();
 #ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+    /* poll_charge runs on this same low-priority queue, so both reads see one poll. */
     const bool charging = hatsu_charge_active();
+    const uint32_t tag = charging && hatsu_charge_is_qi() ? PACKET_TAG_QI : PACKET_TAG;
 #else
     /*
      * Raw VBUS bypasses the split peripheral's disabled ZMK_USB stack.
@@ -338,8 +349,9 @@ static void telemetry_tick(struct k_work *work) {
      * not proof of charging, charge current, or Qi detection.
      */
     const bool charging = nrf_power_usbregstatus_vbusdet_get(NRF_POWER);
+    const uint32_t tag = PACKET_TAG;
 #endif
-    const uint32_t packet = (nonce << 16) | PACKET_TAG | level | (charging ? PACKET_CHARGING : 0U);
+    const uint32_t packet = (nonce << 16) | tag | level | (charging ? PACKET_CHARGING : 0U);
     const int64_t now = k_uptime_get();
 
     if (level <= 100 && (!sent_once || nonce != last_sent_nonce || packet != last_sent_packet ||
