@@ -6,10 +6,15 @@
 #include <string.h>
 #include "stubs.h"
 #ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+#if CONFIG_ZMK_SPLIT_ROLE_CENTRAL
 #include "tests/hatsu_charge_limit_stubs.h"
 #include "src/hatsu_charge_limit.c"
 static int limit_commands;
 static struct zmk_behavior_binding last_limit;
+#else
+#include "src/hatsu_charge_limit.h"
+bool hatsu_limit_request(enum hatsu_limit_policy policy) { return true; }
+#endif
 #endif
 #include "src/split_battery.c"
 #undef DT_DRV_COMPAT
@@ -263,6 +268,32 @@ static void case_payload(void) {
     available(0, false);
     flush_notification(true);
 }
+static void case_qi(void) {
+    start_connected();
+    struct input_event evt = sample(42, false);
+    evt.value = (int32_t)((peer_session << 16) | 0xA200U | 42U);
+    reject(evt);
+    evt.value |= 0x80;
+    struct input_event stale = evt;
+    stale.code ^= 1;
+    reject(stale);
+    stale = evt;
+    stale.value ^= 1 << 16;
+    reject(stale);
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+    struct zmk_split_battery_state state;
+    input(sample(42, true));
+    flush_notification(true);
+    input(evt);
+    assert(zmk_split_battery_get_peer(&state) && state.level == 42 && state.charging && state.qi);
+    flush_notification(true);
+    input(sample(42, true));
+    assert(zmk_split_battery_get_peer(&state) && state.level == 42 && state.charging && !state.qi);
+    flush_notification(true);
+#else
+    reject(evt);
+#endif
+}
 static void case_levels(void) {
     start_connected();
     /* Every valid percentage in both charge states, including real 0 and 100. */
@@ -270,6 +301,7 @@ static void case_levels(void) {
         for (unsigned charging = 0; charging <= 1; charging++) {
             input(sample(level, charging));
             available(level, charging);
+            assert(!peer_state.qi);
             flush_notification(true);
         }
     }
@@ -568,6 +600,14 @@ NRF_POWER_Type *const test_nrf_power = &power_registers;
 static uint8_t battery_level = 73;
 static bool vbus;
 static int battery_reads, vbus_reads, attempts, accepted, report_result;
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+static bool qi;
+bool hatsu_charge_active(void) {
+    vbus_reads++;
+    return vbus || qi;
+}
+bool hatsu_charge_is_qi(void) { return qi; }
+#endif
 static uint32_t packets[64];
 static uint16_t codes[64];
 static uint32_t expected_nonce = 0x89ABCDEFU;
@@ -577,11 +617,13 @@ uint8_t zmk_battery_state_of_charge(void) {
     battery_reads++;
     return battery_level;
 }
+#ifndef CONFIG_HATSU_QI_AUTO_CHARGE
 bool nrf_power_usbregstatus_vbusdet_get(const NRF_POWER_Type *power) {
     assert(power == test_nrf_power);
     vbus_reads++;
     return vbus;
 }
+#endif
 int input_report(const struct device *dev, uint8_t type, uint16_t code, int32_t value, bool sync,
                  k_timeout_t timeout) {
     assert(dev == &test_devices[telemetry_source] && type == INPUT_EV_MSC);
@@ -675,6 +717,28 @@ static void case_changes(void) {
     expect_packet(7, 100, false);
     assert(attempts == 8 && accepted == 8 && battery_reads == 9 && vbus_reads == 9);
 }
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+static void case_qi(void) {
+    start_session();
+    vbus = true;
+    tick(0);
+    expect_packet(0, 73, true);
+    vbus = false;
+    qi = true;
+    tick(1000);
+    assert(codes[1] == (uint16_t)(expected_nonce >> 16));
+    assert(packets[1] == ((expected_nonce << 16) | 0xA280U | 73U));
+    tick(2000);
+    assert(attempts == 2);
+    qi = false;
+    vbus = true;
+    tick(3000);
+    expect_packet(2, 73, true);
+    vbus = false;
+    tick(4000);
+    expect_packet(3, 73, false);
+}
+#endif
 static void case_heartbeat(void) {
     start_session();
     tick(0);
@@ -887,6 +951,11 @@ int main(int argc, char **argv) {
     if (!strcmp(name, "init")) {
         case_init();
     }
+#if CONFIG_ZMK_SPLIT_ROLE_CENTRAL || defined(CONFIG_HATSU_QI_AUTO_CHARGE)
+    else if (!strcmp(name, "qi")) {
+        case_qi();
+    }
+#endif
 #if CONFIG_ZMK_SPLIT_ROLE_CENTRAL
     else if (!strcmp(name, "routing")) {
         case_routing();

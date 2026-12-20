@@ -41,11 +41,7 @@ struct k_work_q {
 struct k_work_q *zmk_workqueue_lowprio_work_q(void);
 int k_work_submit_to_queue(struct k_work_q *queue, struct k_work *work);
 
-struct zmk_split_battery_state {
-    uint8_t level;
-    bool charging;
-};
-bool zmk_split_battery_get_peer(struct zmk_split_battery_state *state);
+#include "../../include/zmk/split_battery.h"
 
 /* Minimal Zephyr BLE UUID and GATT definitions. */
 struct bt_uuid {

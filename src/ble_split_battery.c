@@ -2,8 +2,8 @@
  * Expose the split peripheral's cached battery telemetry over a dedicated
  * encrypted BLE GATT characteristic on the central half.
  *
- * Payload format (4 bytes): [version(1), available(0|1), level(0..100), charging(0|1)].
- * When unavailable, disconnected, or stale, available is 0 and level/charging are 0.
+ * Payload format (4 bytes): [version(1), available(0|1), level(0..100), charge_flags(0|1|3)].
+ * When unavailable, disconnected, or stale, available is 0 and level/charge_flags are 0.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -36,7 +36,7 @@ struct ble_split_battery_payload {
     uint8_t version;
     uint8_t available;
     uint8_t level;
-    uint8_t charging;
+    uint8_t charge_flags;
 };
 BUILD_ASSERT(sizeof(struct ble_split_battery_payload) == 4);
 
@@ -54,7 +54,7 @@ static struct ble_split_battery_payload build_snapshot(void) {
     if (zmk_split_battery_get_peer(&state) && state.level <= 100U) {
         payload.available = 1U;
         payload.level = state.level;
-        payload.charging = state.charging ? 1U : 0U;
+        payload.charge_flags = state.charging ? (state.qi ? 3U : 1U) : 0U;
     }
     return payload;
 }
