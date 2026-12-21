@@ -26,14 +26,14 @@
 #define CONFIG_ZMK_SPLIT_BATTERY_TELEMETRY 1
 #define CONFIG_ZMK_BATTERY_INDICATOR_LOW_THRESHOLD 20
 #define CONFIG_ZMK_BATTERY_INDICATOR_DURATION 5
-#define ZMK_KEYMAP_LAYERS_LEN 7
+#define ZMK_KEYMAP_LAYERS_LEN 6
 #define DT_HAS_CHOSEN(x) 1
 #define DT_CHOSEN(x) x
 #define DT_PROP(node, prop) node
 #define DT_PROP_BY_IDX(...) 1
 #define DT_PROP_LEN(...) 12
 #define zmk_battery_indicator_map {0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2}
-#define zmk_layer_colors {0, 1, 2, 3, 255, 5, 6}
+#define zmk_layer_colors {0, 1, 2, 255, 4, 5}
 #define LISTIFY(...) 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11
 #define BUILD_ASSERT(x, msg) _Static_assert(x, msg)
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
@@ -86,7 +86,7 @@ static struct { enum zmk_transport transport; } selected;
 #define zmk_ble_active_profile_index() index_id
 #define zmk_ble_active_profile_is_connected() mock_connected
 #define zmk_ble_active_profile_is_open() unbonded
-#define zmk_keymap_layer_active(i) (layer && (i) == 4)
+#define zmk_keymap_layer_active(i) (layer && (i) == 3)
 enum { OTHER, LAYER, PROFILE, ENDPOINT, POSITION, PEER };
 static int event;
 static struct zmk_split_battery_state_changed { bool first_sample; } sample;
@@ -123,9 +123,7 @@ static void fire(int kind) {
 }
 #endif
 #ifdef CONFIG_HATSU_USB_CHARGER
-static bool qi;
 static enum hatsu_charge_display charge;
-bool hatsu_charge_is_qi(void) { return qi; }
 enum hatsu_charge_display hatsu_charge_display_get(void) { return charge; }
 uint8_t hatsu_charge_percent(void) { return soc; }
 #endif
@@ -159,9 +157,12 @@ int main(void) {
     check(IND_STATE_CHARGING, true, 50);
     assert(pwm[7] == 50 && pwm[10] == 0);
     assert(pwm[BLUE] == 0);
-    qi = true;
+    charge = HATSU_QI_PULSE;
     check(IND_STATE_CHARGING, true, 50);
     assert(pwm[BLUE] == 50 && pwm[8] == 50 && !pwm[11]);
+    charge = HATSU_CHARGE_PULSE;
+    check(IND_STATE_CHARGING, true, 50);
+    assert(!pwm[BLUE] && !pwm[8]);
     charge = HATSU_ON_BATTERY;
 #endif
 #if CONFIG_ZMK_SPLIT_ROLE_CENTRAL

@@ -22,9 +22,13 @@ python3 -B -m unittest discover -s tests/split_battery -v
 ```
 
 Each scenario runs in a fresh process so production static state starts clean.
-The suite builds the central role and two peripheral variants, with USB/BLE
-configuration flags both disabled and both enabled. Peripheral scenarios run in
-both variants. These role harnesses explicitly enable the telemetry runtime to
+The suite builds the central role with and without Hatsu charge control.
+The managed variant includes the real charge limit settings module. It checks
+that a failed write preserves the saved override across reconnects and periodic
+sync, and that an invalid load blocks sync until a successful save.
+The suite also builds a managed Hatsu peripheral and two raw VBUS peripherals
+with USB/BLE configuration flags both disabled and both enabled. Shared peripheral
+scenarios run in all three variants. These role harnesses explicitly enable the telemetry runtime to
 isolate its logic; the USB/BLE flag variants are API-isolation checks, not complete
 Kconfig-valid reset configurations. Disabled-runtime builds are tested separately
 below. Builds use `-Wall -Wextra -Werror` and no optimization, and provide no
@@ -42,7 +46,9 @@ check catches USB config tokens that preprocessing would otherwise erase.
 - Central input requires the dedicated proxy device, `INPUT_EV_MSC`, sync, and
   a nonzero nonce matching the active connection's challenge. The full 32-bit
   nonce spans `code[15:0]` (high word) and `value[31:16]` (low word).
-  `value[15:8]` is magic/version `0xA1`, bit 7 is charging, and bits 6–0 are level.
+  `value[15:8]` is `0xA2` for active Qi and `0xA1` otherwise. Bit 7 is charging
+  and bits 6–0 are level. Only managed Hatsu accepts `0xA2`, and only with bit 7
+  set. Tests cover both nonce words and source changes at constant level.
   Code is private session data, not `INPUT_MSC_RAW`. Every nonce and magic bit,
   zero nonce, bare zero, and invalid percentages are tested. Signed values retain
   their bits. Every valid percentage 0–100 is tested in both charge states.

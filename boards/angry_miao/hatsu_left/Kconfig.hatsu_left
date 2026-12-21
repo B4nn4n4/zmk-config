@@ -5,13 +5,6 @@ config BOARD_HATSU_LEFT
     imply RETENTION if BOARD_HATSU_LEFT_NRF52840_ZMK
     imply RETENTION_BOOT_MODE if BOARD_HATSU_LEFT_NRF52840_ZMK
 
-config HATSU_P109_TEST
-    bool
-    depends on BOARD_HATSU_LEFT_NRF52840_ZMK && HATSU_BLE_VOLTAGE_DEBUG && ZMK_USB
-    help
-      Retired hardware experiment. Keep hidden and off. Releasing P1.09 did
-      not stop charging and the watchdog reverted the zero-current fallback.
-
 config HATSU_QI_TEST
     bool "Supervised Hatsu left Qi test"
     depends on BOARD_HATSU_LEFT_NRF52840_ZMK && HATSU_USB_AUTO_CHARGE

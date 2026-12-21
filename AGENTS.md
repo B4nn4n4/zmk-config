@@ -38,22 +38,29 @@ no local toolchain here.
 - `dts/hatsu_physical_layout.dtsi` — 52-key layout (centi-keyunits, centi-degrees)
 - `drivers/led/aw20216s.c` — LED driver; children ordered = LED numbers, `index` prop =
   PWM register. Callers pass child **ordinal** (`DT_NODE_CHILD_IDX`)
-- `drivers/sensor/cw2015/` — read-only fuel gauge. The left debug build also
-  checks the separate SGM41511 at 0x6B on this bus in `src/hatsu_ble_voltage.c`.
-  Keep routine diagnostics read-only. Periodic reads must skip REG09. The explicit
-  fault request and supervised P1.09 test share one cached fault pair per boot.
+- `drivers/sensor/cw2015/` — fuel gauge. Left diagnostics also check the
+  separate SGM41511 at 0x6B on this bus in `src/hatsu_ble_voltage.c`.
+  Keep routine diagnostics read-only. Periodic reads must skip REG09. Only the
+  basic left debug image accepts an explicit fault request, cached once per boot.
+  In managed builds, `src/hatsu_charger.c` owns REG09 for preflight and faults.
   The P1.09 experiment is retired. Pin release and a zero-current setting did
-  not ensure a sustained stop. Keep it out of the debug matrix and off by default.
+  not ensure a sustained stop. Keep it out of all firmware and build matrices.
+- `src/hatsu_charger.c` — both standard Hatsu halves independently manage USB
+  and Qi charging with a timed P1.09 gate and verified stop. Keep this out of
+  reset images. The left BLE stop command affects only the left. The saved
+  80% override syncs over `sbat` after a valid session echo. A failed write
+  preserves the previous override. An invalid initial load must not overwrite
+  the peer's setting.
 - `src/` — backlight-map (custom `zmk_backlight_*` impl), battery_indicator, behaviors.
   Battery indicator doubles as the layer RGB display: per-layer colors live in a
   top-level `layer_colors` node in the keymap (`compatible = "zmk,layer-colors"`, one
-  uint32 per layer index — node names are offset by one, `layer_N` = index N-1;
-  system(4)=blue, reserved/default=0), selected via `chosen { zmk,layer-colors =
+  uint32 per layer index, `layer_N` = index N, SYSTEM(3)=blue,
+  QWERTY(0)=dark), selected via `chosen { zmk,layer-colors =
   &layer_colors; }`. Layer state exists only on the central; peripherals receive the
   active color through the `lc` relay behavior (see gotchas below). Indicator states,
-  ascending precedence: dark < low-batt red (unplugged only) < charging pulse < full
-  solid green (≥80%) < layer colors < `&bat` bar; there is deliberately no
-  BT-profile display
+  ascending precedence: dark < low-batt red (unplugged only) < charging pulse
+  (green USB, cyan Qi) < solid green (powered, ≥80%, limit off) < layer colors
+  < two-second USB or Bluetooth profile indication (central only) < `&bat` bar
 - `config/hatsu_left.keymap` is the single source of truth; `config/hatsu_right.keymap`
   is a git **symlink** to it (T in `git status` = typechange). The build requires a
   file with that exact name per shield, and GLOBAL behaviors (`bootl`, `bat`) must
@@ -62,8 +69,9 @@ no local toolchain here.
   in the keymap overlay (ZMK compiles keymaps against a stub dts — board dts nodes
   are NOT visible there)
 - `src/charge_state.c` — shared across boards (Zen and Tractyl build it too):
-  drives Zephyr's BAS 1.1 Battery Level Status characteristic (`0x2BED`) from
-  `zmk_usb_is_powered()` so the BLE host can show charging state. Gated by
+  drives Zephyr's BAS 1.1 Battery Level Status characteristic (`0x2BED`).
+  Managed Hatsu reports charger phase independently of wired power. Other
+  builds infer charging from `zmk_usb_is_powered()`. Gated by
   `CONFIG_ZMK_CHARGE_STATE_REPORTING`, central-only. Its `SYS_INIT` only QUEUES the
   update onto the lowprio workqueue: Zephyr's `bas_init()` zeroes the BLS power-state
   bitfield at the same init priority, and work items don't run until every `SYS_INIT`
@@ -106,15 +114,16 @@ no local toolchain here.
   kernel init priority, not an INPUT-only symbol. Telemetry selects Zephyr INPUT.
   Hatsu and Zen use only ZMK's input-split transport without a mouse HID report.
   Kconfig supplies the split defaults and CMake adds upstream input_split.c directly.
-  Tractyl uses upstream pointing support and the activity filter. Peripheral polls raw nRF VBUS
-  each second and sends changes/10-second heartbeats; central validates packets
-  and expires the cache after 35 seconds. Hidden behavior `sbat` sends a fresh
+  Tractyl uses upstream pointing support and the activity filter. The peripheral
+  polls the managed Hatsu charger phase or, on other builds, raw nRF VBUS.
+  It polls each second and sends changes and 10-second heartbeats. The central
+  validates packets and expires the cache after 35 seconds. Hidden behavior `sbat` sends a fresh
   session challenge to the peripheral. Each private input packet echoes its full
   token using both code and value fields; no ordinary MSC-code semantics apply.
   Reject old-session packets even if delivered after reconnect. Keep `sbat` in
   CMake and both firmware DTs; it is never key-bound. BLE host disconnects are not
-  split disconnects. Raw VBUS wiring remains hardware-unverified, Qi is not detected,
-  SOC is ZMK's cached value, and peripheral sleep/wake policy is not changed.
+  split disconnects. SOC is ZMK's cached value. Raw VBUS alone cannot detect
+  Qi or prove charging. Telemetry itself never changes sleep or wake policy.
   Local tests: `python3 -B -m unittest discover -s tests/split_battery -v`.
 - `config/west.yml` — pins `zmkfirmware/zmk@main`; `config/hatsu_left.conf` enables Studio
 
@@ -152,16 +161,12 @@ no local toolchain here.
   their `as_*()` accessors unconditionally breaks the PERIPHERAL link — gate every
   reference with `KEYMAP_LOCAL` (`activity_state_changed`, `battery_state_changed`,
   `position_state_changed`, `split_peripheral_status_changed` compile on both halves)
-- `CONFIG_ZMK_USB` is `depends on (!ZMK_SPLIT || ZMK_SPLIT_ROLE_CENTRAL)` upstream, so
-  `CONFIG_ZMK_USB=y` in `hatsu_right_nrf52840_zmk_defconfig` is SILENTLY DROPPED as an
-  unmet dependency — `zmk_usb_is_powered()` can never be true on the right half no
-  matter how VBUS is wired. The "no VBUS sensing on the right half" note below may
-  therefore be a false negative: the hardware bit (`POWER->USBREGSTATUS` via
-  `nrf_power_usbregstatus_vbusdet_get()`) is readable without ZMK's USB stack and has
-  not been hardware-verified. The split battery module now uses a dedicated
-  `INPUT_EVENT` channel to carry that raw reading without forking ZMK or corrupting
-  standard battery percentages (see README limitations). Do not infer physical
-  VBUS wiring from whether the ZMK USB stack is enabled.
+- `CONFIG_ZMK_USB` depends on `!ZMK_SPLIT || ZMK_SPLIT_ROLE_CENTRAL` upstream.
+  Hatsu Right has no keyboard HID output. Its managed charger requires
+  `CONFIG_USB_DEVICE_STACK` and uses the USB status callback to check host
+  configuration. The raw `POWER->USBREGSTATUS` bit is readable through
+  `nrf_power_usbregstatus_vbusdet_get()` independently of the USB stack.
+  Do not infer physical VBUS wiring from either configuration flag.
 - `SYS_INIT(fn, LEVEL, prio)` stringifies `prio` into the linker section name
   `.z_init_<LEVEL><prio>_0_`, so it accepts only a decimal literal or a symbol that *is*
   one — **arithmetic is not permitted** (`init.h` names
@@ -175,21 +180,19 @@ no local toolchain here.
   programmatically on layer/activity/peripheral-reconnect events, and
   `zmk_behavior_invoke_binding()` fans GLOBAL invocations out over the split transport
   with param1 carrying the RGB24 color. Charging pulse is not mirrored: this RGB
-  relay does not consume the separate raw-VBUS telemetry, whose hardware sensing
-  remains unverified. If upstream lands split layer-state sync (zmk issue #3376)
+  relay leaves charging indication to each half's local controller.
+  If upstream lands split layer-state sync (zmk issue #3376)
   this relay can be replaced wholesale
 
 ## Hardware reference
 
 - Per half: AW20216S (SPI) driving 26 white backlight LEDs + 4 RGB LEDs (battery bar),
   CW2015 fuel gauge (I2C), no reset button. See the left debug charger probe above.
-- Sleep: upstream `CONFIG_ZMK_SLEEP=y` keeps the central awake while USB/charging
-  is present (ZMK's `is_usb_power_present()` guard). USB presence alone cannot
-  establish charging progress. This does NOT prove the same guard
-  works on a peripheral with no ZMK USB stack. Raw-VBUS telemetry does not change
-  sleep policy or add a wake source; a sleeping peripheral stops sending. Qi
-  charging is NOT detected by either path but still charges during deep sleep via
-  the hardware receiver (not firmware-detectable/indicatable; schematics are
-  confidential)
+- Sleep: keep the upstream wired power guard. On both standard Hatsu halves,
+  `src/hatsu_qi_activity.h` also defers inactivity poweroff during healthy Qi
+  sessions without blocking idle or Studio locking. After the 80% limit stop
+  check the Qi guard expires. On battery, an armed half can wake from System
+  OFF on P0.04 and must validate the source again. Right-side pin assignments,
+  charging and wake remain hardware-unverified. Schematics are confidential.
 - SWD pads: GND/IO/CLK (+3V on left), photo in `bootloader/pinout.png`
 - Backlight: `&bl` on SYSTEM layer; battery bar: `&bat`; profile/pair LEDs: see TODO.md

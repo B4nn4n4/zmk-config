@@ -5,6 +5,17 @@
 #include <stdlib.h>
 #include <string.h>
 #include "stubs.h"
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+#if CONFIG_ZMK_SPLIT_ROLE_CENTRAL
+#include "tests/hatsu_charge_limit_stubs.h"
+#include "src/hatsu_charge_limit.c"
+static int limit_commands;
+static struct zmk_behavior_binding last_limit;
+#else
+#include "src/hatsu_charge_limit.h"
+bool hatsu_limit_request(enum hatsu_limit_policy policy) { return true; }
+#endif
+#endif
 #include "src/split_battery.c"
 #undef DT_DRV_COMPAT
 #include "src/behaviors/behavior_split_battery.c"
@@ -90,6 +101,13 @@ int zmk_split_central_invoke_behavior(uint8_t source, struct zmk_behavior_bindin
     assert(lock_depth == 0 && callback_depth == 0);
     assert(source == 0 && state && event.timestamp == now_ms);
     assert(!strcmp(binding->behavior_dev, "sbat"));
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+    if ((binding->param2 & 0xFFFFFF00U) == HATSU_SPLIT_LIMIT_MAGIC) {
+        limit_commands++;
+        last_limit = *binding;
+        return 0;
+    }
+#endif
     assert(binding->param1 != 0 && binding->param2 == ZMK_SPLIT_BATTERY_SESSION_MAGIC);
     handshake_calls++;
     last_handshake = *binding;
@@ -250,6 +268,32 @@ static void case_payload(void) {
     available(0, false);
     flush_notification(true);
 }
+static void case_qi(void) {
+    start_connected();
+    struct input_event evt = sample(42, false);
+    evt.value = (int32_t)((peer_session << 16) | 0xA200U | 42U);
+    reject(evt);
+    evt.value |= 0x80;
+    struct input_event stale = evt;
+    stale.code ^= 1;
+    reject(stale);
+    stale = evt;
+    stale.value ^= 1 << 16;
+    reject(stale);
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+    struct zmk_split_battery_state state;
+    input(sample(42, true));
+    flush_notification(true);
+    input(evt);
+    assert(zmk_split_battery_get_peer(&state) && state.level == 42 && state.charging && state.qi);
+    flush_notification(true);
+    input(sample(42, true));
+    assert(zmk_split_battery_get_peer(&state) && state.level == 42 && state.charging && !state.qi);
+    flush_notification(true);
+#else
+    reject(evt);
+#endif
+}
 static void case_levels(void) {
     start_connected();
     /* Every valid percentage in both charge states, including real 0 and 100. */
@@ -257,6 +301,7 @@ static void case_levels(void) {
         for (unsigned charging = 0; charging <= 1; charging++) {
             input(sample(level, charging));
             available(level, charging);
+            assert(!peer_state.qi);
             flush_notification(true);
         }
     }
@@ -397,6 +442,47 @@ static void case_ready(void) {
     flush_notification(true);
     assert(ready_events == 2);
 }
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+static void case_limit_sync(void) {
+    flash_policy = 0xff;
+    assert(load_limit("limit80", 1, read_policy, NULL) == -EINVAL);
+    start_connected();
+    input(sample(50, false));
+    tick(0);
+    assert(!limit_commands);
+    save_error = -EIO;
+    assert(hatsu_limit_request(LIMIT_ON));
+    limit_work.handler(&limit_work);
+    tick(1000);
+    assert(!limit_commands);
+    disconnected(&split);
+
+    save_error = 0;
+    assert(hatsu_limit_request(LIMIT_ON));
+    limit_work.handler(&limit_work);
+    save_error = -EIO;
+    assert(hatsu_limit_request(LIMIT_OFF));
+    limit_work.handler(&limit_work);
+    assert(hatsu_limit_enabled() && (hatsu_limit_status() & BIT(5)));
+
+    connected(&split, 0);
+    tick(2000);
+    assert(!limit_commands);
+    input(sample(50, false));
+    tick(3000);
+    assert(limit_commands == 1 && last_limit.param1 == last_handshake.param1);
+    assert(last_limit.param2 == (HATSU_SPLIT_LIMIT_MAGIC | LIMIT_ON));
+    tick(33000);
+    assert(limit_commands == 2 && last_limit.param2 == (HATSU_SPLIT_LIMIT_MAGIC | LIMIT_ON));
+    save_error = 0;
+    assert(hatsu_limit_request(LIMIT_OFF));
+    tick(34000);
+    assert(limit_commands == 2);
+    limit_work.handler(&limit_work);
+    tick(35000);
+    assert(limit_commands == 3 && last_limit.param2 == (HATSU_SPLIT_LIMIT_MAGIC | LIMIT_OFF));
+}
+#endif
 static void case_handshake(void) {
     start_connected();
     uint32_t nonce = peer_session;
@@ -514,6 +600,14 @@ NRF_POWER_Type *const test_nrf_power = &power_registers;
 static uint8_t battery_level = 73;
 static bool vbus;
 static int battery_reads, vbus_reads, attempts, accepted, report_result;
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+static bool qi;
+bool hatsu_charge_active(void) {
+    vbus_reads++;
+    return vbus || qi;
+}
+bool hatsu_charge_is_qi(void) { return qi; }
+#endif
 static uint32_t packets[64];
 static uint16_t codes[64];
 static uint32_t expected_nonce = 0x89ABCDEFU;
@@ -523,11 +617,13 @@ uint8_t zmk_battery_state_of_charge(void) {
     battery_reads++;
     return battery_level;
 }
+#ifndef CONFIG_HATSU_QI_AUTO_CHARGE
 bool nrf_power_usbregstatus_vbusdet_get(const NRF_POWER_Type *power) {
     assert(power == test_nrf_power);
     vbus_reads++;
     return vbus;
 }
+#endif
 int input_report(const struct device *dev, uint8_t type, uint16_t code, int32_t value, bool sync,
                  k_timeout_t timeout) {
     assert(dev == &test_devices[telemetry_source] && type == INPUT_EV_MSC);
@@ -621,6 +717,28 @@ static void case_changes(void) {
     expect_packet(7, 100, false);
     assert(attempts == 8 && accepted == 8 && battery_reads == 9 && vbus_reads == 9);
 }
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+static void case_qi(void) {
+    start_session();
+    vbus = true;
+    tick(0);
+    expect_packet(0, 73, true);
+    vbus = false;
+    qi = true;
+    tick(1000);
+    assert(codes[1] == (uint16_t)(expected_nonce >> 16));
+    assert(packets[1] == ((expected_nonce << 16) | 0xA280U | 73U));
+    tick(2000);
+    assert(attempts == 2);
+    qi = false;
+    vbus = true;
+    tick(3000);
+    expect_packet(2, 73, true);
+    vbus = false;
+    tick(4000);
+    expect_packet(3, 73, false);
+}
+#endif
 static void case_heartbeat(void) {
     start_session();
     tick(0);
@@ -833,6 +951,11 @@ int main(int argc, char **argv) {
     if (!strcmp(name, "init")) {
         case_init();
     }
+#if CONFIG_ZMK_SPLIT_ROLE_CENTRAL || defined(CONFIG_HATSU_QI_AUTO_CHARGE)
+    else if (!strcmp(name, "qi")) {
+        case_qi();
+    }
+#endif
 #if CONFIG_ZMK_SPLIT_ROLE_CENTRAL
     else if (!strcmp(name, "routing")) {
         case_routing();
@@ -854,6 +977,10 @@ int main(int argc, char **argv) {
         case_reconnect();
     } else if (!strcmp(name, "ready")) {
         case_ready();
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+    } else if (!strcmp(name, "limit-sync")) {
+        case_limit_sync();
+#endif
     } else if (!strcmp(name, "handshake")) {
         case_handshake();
     } else if (!strcmp(name, "nonce-generation")) {

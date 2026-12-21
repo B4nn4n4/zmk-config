@@ -79,7 +79,8 @@ class BuildWorkflowsTest(unittest.TestCase):
     def test_shared_changes(self):
         for path in ["config/layouts/alphas.h", "config/behaviors/homerow.dtsi",
                      "config/combos/umlauts.dtsi", "config/west.yml",
-                     "src/charge_state.c", "src/usb_battery.c", "src/split_battery.c",
+                     "src/charge_state.c", "src/ble_split_battery.c",
+                     "src/usb_battery.c", "src/split_battery.c",
                      "src/split_battery_activity.h",
                      "src/behaviors/behavior_split_battery.c",
                      "config/telemetry/split_battery.dtsi", "include/zmk/split_battery.h",

@@ -3,8 +3,8 @@
  * consumer and mouse reports); this module owns HID_1 (central) and, when
  * configured, HID_2 (peripheral). It never enables USB itself.
  *
- * "Charging" uses the managed left Hatsu phase when enabled, else VBUS. The
- * peripheral relays its own VBUS reading over the split link. Qi is not sensed.
+ * "Charging" uses each managed Hatsu charger's phase for USB and Qi. Other
+ * builds infer wired power. The peripheral relays its own state over the split link.
  *
  * SPDX-License-Identifier: MIT
  */

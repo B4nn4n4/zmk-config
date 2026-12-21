@@ -321,6 +321,7 @@ static void test_transitions(void) {
     run_work(); read_all();
     assert(endpoints[0].sends == 1 && endpoints[1].sends == 0 && last_schedule == 30000);
     peer_available = true; peer_state.level = 0; peer_state.charging = true;
+    peer_state.qi = true; /* HID Input and Feature 2 still report charging as 1. */
     percentage = 100; powered = false;
     event(); run_work(); read_all();
     assert(endpoints[1].sends == 1 && endpoints[1].outstanding[1] == 1);
@@ -333,6 +334,7 @@ static void test_transitions(void) {
     assert(endpoints[1].outstanding[1] == 1 && endpoints[1].outstanding[2] == 1);
     endpoints[1].send_result = 0;
     peer_available = true; peer_state.level = 100; peer_state.charging = false;
+    peer_state.qi = false;
     percentage = 0; powered = true;
     event(); run_work(); read_all();
     assert(endpoints[1].sends == 2 && endpoints[1].outstanding[1] == 101);
