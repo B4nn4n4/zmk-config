@@ -95,8 +95,7 @@ BUILD_ASSERT(DT_PROP_BY_IDX(DT_CHOSEN(zmk_layer_colors), colors, 1) != 0 &&
                  DT_PROP_BY_IDX(DT_CHOSEN(zmk_layer_colors), colors, 2) != 0 &&
                  DT_PROP_BY_IDX(DT_CHOSEN(zmk_layer_colors), colors, 3) != 0 &&
                  DT_PROP_BY_IDX(DT_CHOSEN(zmk_layer_colors), colors, 4) != 0 &&
-                 DT_PROP_BY_IDX(DT_CHOSEN(zmk_layer_colors), colors, 5) != 0 &&
-                 DT_PROP_BY_IDX(DT_CHOSEN(zmk_layer_colors), colors, 6) != 0,
+                 DT_PROP_BY_IDX(DT_CHOSEN(zmk_layer_colors), colors, 5) != 0,
              "layer indicator colors missing from devicetree");
 #endif
 
@@ -123,6 +122,7 @@ static bool output_usb;
 static int64_t output_until;
 #endif
 static uint32_t layer_color;
+static uint32_t charging_color = COLOR_BAT;
 
 #if !KEYMAP_LOCAL
 // Mirrored from the central by the lc behavior on split peripherals.
@@ -267,7 +267,11 @@ static enum indicator_state evaluate_state(void) {
     /* Qi pulses through the startup check and idle. The solid bar means
      * the 80% threshold was reached, independently of charge termination. */
     switch (hatsu_charge_display_get()) {
+    case HATSU_QI_PULSE:
+        charging_color = CONFIG_ZMK_BATTERY_INDICATOR_QI_COLOR;
+        return IND_STATE_CHARGING;
     case HATSU_CHARGE_PULSE:
+        charging_color = COLOR_BAT;
         return IND_STATE_CHARGING;
     case HATSU_CHARGE_GREEN:
         return IND_STATE_FULL;
@@ -335,15 +339,8 @@ static int render(enum indicator_state state) {
             CONFIG_ZMK_BATTERY_INDICATOR_LAYER_BRIGHTNESS * 255U, 100U));
     case IND_STATE_FULL:
         return set_all_leds(COLOR_BAT, 255);
-    case IND_STATE_CHARGING: {
-        uint32_t color = COLOR_BAT;
-#ifdef CONFIG_HATSU_USB_CHARGER
-        if (hatsu_charge_is_qi()) {
-            color = CONFIG_ZMK_BATTERY_INDICATOR_QI_COLOR;
-        }
-#endif
-        return set_bar_leds(color, bar_length, pulse_brightness(k_uptime_get() / TICK_MS));
-    }
+    case IND_STATE_CHARGING:
+        return set_bar_leds(charging_color, bar_length, pulse_brightness(k_uptime_get() / TICK_MS));
     }
     return -EINVAL;
 }

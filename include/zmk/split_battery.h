@@ -9,6 +9,7 @@ struct zmk_split_battery_state {
     uint8_t level;
     /* Managed Hatsu reports charger phase. Other peripherals infer wired power. */
     bool charging;
+    bool qi;
 };
 
 /* Private session handshake protocol, not a user-bindable key behavior. */
