@@ -31,9 +31,12 @@
 #include <zmk/endpoints.h>
 #include <zmk/events/endpoint_changed.h>
 #if IS_ENABLED(CONFIG_ZMK_BLE)
+#include <zephyr/settings/settings.h>
 #include <zmk/ble.h>
 #include <zmk/events/ble_active_profile_changed.h>
 #endif
+#elif IS_ENABLED(CONFIG_ZMK_SPLIT_BLE)
+#include <zmk/events/split_peripheral_status_changed.h>
 #endif
 #include <zmk/events/usb_conn_state_changed.h>
 #if IS_ENABLED(CONFIG_ZMK_SPLIT_BATTERY_TELEMETRY)
@@ -55,6 +58,7 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 #define COLOR_LOW 0xFF0000
 
 #define TICK_MS 100
+#define MAX_RENDER_RETRIES 3
 #define PULSE_PERIOD_TICKS 20
 
 static const struct device *const battery_indicator_dev =
@@ -201,6 +205,47 @@ static uint8_t pulse_brightness(uint32_t tick) {
 }
 
 #if KEYMAP_LOCAL
+static enum zmk_transport last_transport;
+static enum zmk_transport last_preference;
+#if IS_ENABLED(CONFIG_ZMK_BLE)
+static int last_profile;
+
+#if IS_ENABLED(CONFIG_SETTINGS)
+/* ZMK restores the saved index after SYS_INIT, without a profile event. */
+static int remember_saved_profile(void) {
+    last_profile = zmk_ble_active_profile_index();
+    return 0;
+}
+SETTINGS_STATIC_HANDLER_DEFINE(hatsu_rgb, "hatsu_rgb", NULL, NULL, remember_saved_profile, NULL);
+#endif
+#endif
+
+static void update_output(void) {
+    enum zmk_transport transport = zmk_endpoint_get_selected().transport;
+    enum zmk_transport preference = zmk_endpoint_get_preferred_transport();
+    /* A BLE link can cycle through NONE or fall back to USB. Neither
+     * should override a profile flash or restart it on reconnect. */
+    bool ble_fallback = preference == ZMK_TRANSPORT_BLE && preference == last_preference &&
+                        last_transport != ZMK_TRANSPORT_NONE;
+    bool switched = !ble_fallback && transport != last_transport &&
+                    (transport == ZMK_TRANSPORT_USB ||
+                     (transport == ZMK_TRANSPORT_BLE && last_transport == ZMK_TRANSPORT_USB));
+    last_transport = transport;
+    last_preference = preference;
+    bool profile_changed = false;
+#if IS_ENABLED(CONFIG_ZMK_BLE)
+    int profile = zmk_ble_active_profile_index();
+    profile_changed = profile != last_profile;
+    last_profile = profile;
+#endif
+    int64_t now = k_uptime_get();
+    if ((switched || profile_changed) && (key_seen || now >= OUTPUT_BOOT_SETTLE_MS)) {
+        /* Selecting an open profile may also cause an endpoint fallback to USB. */
+        output_usb = !profile_changed && transport == ZMK_TRANSPORT_USB;
+        output_until = now + OUTPUT_MS;
+    }
+}
+
 static int render_output(void) {
     if (output_usb) {
         return set_all_leds(0x00FF00, 255);
@@ -215,7 +260,8 @@ static int render_output(void) {
     uint8_t brightness = open ? 255 : pulse_brightness(elapsed / TICK_MS);
     int err = 0;
     for (int i = 0; i < NUM_RGB_LEDS; i++) {
-        int rc = set_led(i, color, i == index ? brightness : 0);
+        bool lit = index == 4 ? (i == 0 || i == NUM_RGB_LEDS - 1) : i == index;
+        int rc = set_led(i, color, lit ? brightness : 0);
         if (rc) {
             err = rc;
         }
@@ -349,14 +395,28 @@ static void indicator_work_handler(struct k_work *work);
 K_WORK_DELAYABLE_DEFINE(indicator_work, indicator_work_handler);
 
 static void indicator_work_handler(struct k_work *work) {
+    static unsigned int retries;
+    static enum indicator_state retry_state;
     enum indicator_state state = evaluate_state();
+    int err = 0;
     if (state != IND_STATE_OFF || last_state != IND_STATE_OFF) {
-        int err = render(state);
+        err = render(state);
         // Even a partial non-off frame needs clearing on the next transition.
         if (!err || state != IND_STATE_OFF) {
             last_state = state;
         }
     }
+    /* Animated frames already retry on the next tick. */
+    if (state != retry_state) {
+        retries = 0;
+        retry_state = state;
+    }
+    if (err && !state_needs_ticks(state) && retries < MAX_RENDER_RETRIES) {
+        retries++;
+        k_work_schedule(&indicator_work, K_MSEC(TICK_MS));
+        return;
+    }
+    retries = 0;
     if (state_needs_ticks(state)) {
         int64_t now = k_uptime_get();
         int delay = TICK_MS;
@@ -432,10 +492,14 @@ static int indicator_event_listener(const zmk_event_t *eh) {
 #endif
     if (activity_state == ZMK_ACTIVITY_SLEEP) {
         output_until = 0;
-    } else if ((endpoint_event || profile_event) &&
-               (key_seen || k_uptime_get() >= OUTPUT_BOOT_SETTLE_MS)) {
-        output_usb = endpoint_event && zmk_endpoint_get_selected().transport == ZMK_TRANSPORT_USB;
-        output_until = k_uptime_get() + OUTPUT_MS;
+    } else if (endpoint_event || profile_event) {
+        update_output();
+    }
+#elif IS_ENABLED(CONFIG_ZMK_SPLIT_BLE)
+    const struct zmk_split_peripheral_status_changed *status =
+        as_zmk_split_peripheral_status_changed(eh);
+    if (status && !status->connected) {
+        remote_layer_color = 0;
     }
 #endif
 
@@ -471,7 +535,19 @@ static int indicator_event_listener(const zmk_event_t *eh) {
     }
 #endif
 
-    k_work_reschedule(&indicator_work, delay);
+    if (activity_ev && activity_ev->state == ZMK_ACTIVITY_SLEEP) {
+        /* ZMK suspends SPI and powers off before the system queue runs again. */
+        k_work_cancel_delayable(&indicator_work);
+        bat_show_until = 0;
+        for (int attempt = 0; attempt <= MAX_RENDER_RETRIES; attempt++) {
+            if (!render(IND_STATE_OFF)) {
+                last_state = IND_STATE_OFF;
+                break;
+            }
+        }
+    } else if (activity_state != ZMK_ACTIVITY_SLEEP) {
+        k_work_reschedule(&indicator_work, delay);
+    }
     return ZMK_EV_EVENT_BUBBLE;
 }
 
@@ -486,6 +562,8 @@ ZMK_SUBSCRIPTION(battery_indicator, zmk_ble_active_profile_changed);
 #if LAYER_COLORS_ENABLED && IS_ENABLED(CONFIG_ZMK_SPLIT_BATTERY_TELEMETRY)
 ZMK_SUBSCRIPTION(battery_indicator, zmk_split_battery_state_changed);
 #endif
+#elif IS_ENABLED(CONFIG_ZMK_SPLIT_BLE)
+ZMK_SUBSCRIPTION(battery_indicator, zmk_split_peripheral_status_changed);
 #endif
 ZMK_SUBSCRIPTION(battery_indicator, zmk_battery_state_changed);
 #ifdef CONFIG_HATSU_USB_CHARGER

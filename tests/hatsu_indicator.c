@@ -8,6 +8,10 @@
 
 #define IS_ENABLED(x) (x)
 #define CONFIG_ZMK_SPLIT 1
+#define CONFIG_SETTINGS 1
+#define SETTINGS_STATIC_HANDLER_DEFINE(name, subtree, get, set, commit, save) \
+    static int (*settings_commit)(void) = commit
+#define CONFIG_ZMK_SPLIT_BLE CONFIG_ZMK_BLE
 #ifndef CONFIG_ZMK_SPLIT_ROLE_CENTRAL
 #define CONFIG_ZMK_SPLIT_ROLE_CENTRAL 0
 #endif
@@ -82,6 +86,8 @@ static int index_id;
 #endif
 enum zmk_transport { ZMK_TRANSPORT_NONE, ZMK_TRANSPORT_USB, ZMK_TRANSPORT_BLE };
 static struct { enum zmk_transport transport; } selected;
+static enum zmk_transport preferred = ZMK_TRANSPORT_USB;
+#define zmk_endpoint_get_preferred_transport() preferred
 #define zmk_endpoint_get_selected() selected
 #define zmk_ble_active_profile_index() index_id
 #define zmk_ble_active_profile_is_connected() mock_connected
@@ -96,8 +102,12 @@ static struct zmk_split_battery_state_changed { bool first_sample; } sample;
 #define as_zmk_endpoint_changed(e) (event == ENDPOINT ? &event : NULL)
 #define as_zmk_ble_active_profile_changed(e) (event == PROFILE ? &event : NULL)
 #define zmk_behavior_invoke_binding(b, e, p) ((void)(e), sends++, relayed = (b)->param1, 0)
+#else
+static struct zmk_split_peripheral_status_changed { bool connected; } link_status;
+#define as_zmk_split_peripheral_status_changed(e) ((e) == NULL ? &link_status : NULL)
 #endif
 static int k_work_reschedule(void *work, int delay) { delay_ms = delay; return 0; }
+#define k_work_cancel_delayable(work) (delay_ms = -1)
 static int k_work_schedule(void *work, int delay) {
     if (delay_ms >= 0) {
         return 0;
@@ -143,9 +153,36 @@ int main(void) {
     fail_channel = RED;
     indicator_work_handler(NULL);
     assert(last_state == IND_STATE_LOW && pwm[RED] == 100 && !pwm[3]);
+    assert(delay_ms > 0 && delay_ms <= 100);
     int failed_writes = writes;
     check(IND_STATE_OFF, false, 0);
     assert(!pwm[RED] && writes == failed_writes + 1);
+    /* A persistent fault must stop retrying. A later event can recover. */
+    soc = 10;
+    for (int attempt = 0; attempt < 4; attempt++) {
+        fail_channel = RED;
+        check(IND_STATE_LOW, attempt < 3, 0);
+        assert(!pwm[RED]);
+    }
+#if CONFIG_ZMK_SPLIT_ROLE_CENTRAL
+    fire(OTHER);
+#else
+    zmk_battery_indicator_set_remote_layer_color(0);
+#endif
+    assert(delay_ms == 0);
+    check(IND_STATE_LOW, false, 0);
+    assert(pwm[RED] == 100);
+    /* A new state gets its own retries even during a failed update. */
+    soc = 80;
+    for (int attempt = 0; attempt < 3; attempt++) {
+        fail_channel = RED;
+        check(IND_STATE_LOW, true, 0);
+    }
+    soc = 10;
+    fail_channel = 3;
+    check(IND_STATE_LOW, true, 0);
+    check(IND_STATE_LOW, false, 0);
+    assert(pwm[3] == 100);
     for (soc = 80; soc <= 100; soc++) {
         check(IND_STATE_OFF, false, 0);
         assert(!pwm[RED] && !pwm[BLUE]);
@@ -170,6 +207,9 @@ int main(void) {
     fire(ENDPOINT);
     assert(!output_until);
 #if CONFIG_ZMK_BLE
+    index_id = 1;
+    assert(settings_commit() == 0);
+    mock_now = 6000;
     mock_connected = true;
     fire(PROFILE);
     assert(!output_until);
@@ -205,6 +245,7 @@ int main(void) {
     assert(writes == before);
 #if CONFIG_ZMK_SPLIT_ROLE_CENTRAL
 #if CONFIG_ZMK_BLE
+    preferred = ZMK_TRANSPORT_BLE;
     selected.transport = ZMK_TRANSPORT_BLE;
     mock_connected = true;
     index_id = 2;
@@ -217,31 +258,75 @@ int main(void) {
     assert(pwm[8] == 100);
     mock_now += 1000;
     check(IND_STATE_LAYER, false, 0);
-    selected.transport = ZMK_TRANSPORT_USB;
+    /* A profile event can be followed by a nested USB fallback event. */
     index_id = 1;
-    fire(PROFILE);
-    mock_now += 500;
-    check(IND_STATE_OUTPUT, true, 0);
-    assert(!pwm[3] && !pwm[4] && pwm[5] == 50);
     mock_connected = false;
     fire(PROFILE);
+    selected.transport = ZMK_TRANSPORT_USB;
+    fire(ENDPOINT);
     mock_now += 500;
     check(IND_STATE_OUTPUT, true, 0);
     assert(pwm[3] == 50 && pwm[4] == 50 && pwm[5] == 50);
+    mock_connected = true;
+    int expiry = output_until;
+    fire(PROFILE);
+    selected.transport = ZMK_TRANSPORT_BLE;
+    fire(ENDPOINT);
+    assert(output_until == expiry);
+    mock_now += 500;
+    check(IND_STATE_OUTPUT, true, 0);
+    assert(!pwm[3] && !pwm[4] && pwm[5] == 100);
+    mock_now += 6000;
+    mock_connected = false;
+    selected.transport = ZMK_TRANSPORT_USB;
+    fire(ENDPOINT);
+    fire(PROFILE);
+    check(IND_STATE_LAYER, false, 0);
+    preferred = ZMK_TRANSPORT_USB;
+    mock_connected = true;
+    fire(PROFILE);
+    check(IND_STATE_LAYER, false, 0);
+    mock_connected = false;
+    fire(PROFILE);
+    check(IND_STATE_LAYER, false, 0);
     index_id = 2;
     fire(PROFILE);
     mock_now += 500;
     check(IND_STATE_OUTPUT, true, 0);
     assert(pwm[6] == 50 && pwm[7] == 50 && pwm[8] == 50);
     unbonded = true;
+    index_id = 3;
     fire(PROFILE);
     check(IND_STATE_OUTPUT, true, 0);
-    assert(pwm[6] == 100 && !pwm[7] && !pwm[8]);
+    assert(pwm[9] == 100 && !pwm[10] && !pwm[11]);
     index_id = 4;
     fire(PROFILE);
     check(IND_STATE_OUTPUT, true, 0);
-    for (int i = 0; i < 12; i++) assert(!pwm[i]);
+    assert(pwm[0] == 100 && pwm[9] == 100 && !pwm[3] && !pwm[6]);
+    preferred = ZMK_TRANSPORT_BLE;
+    selected.transport = ZMK_TRANSPORT_BLE;
+    mock_connected = true;
+    unbonded = false;
+    fire(ENDPOINT);
+    mock_now += 1000;
+    check(IND_STATE_OUTPUT, true, 0);
+    assert(pwm[2] == 100 && pwm[11] == 100 && !pwm[5] && !pwm[8]);
+    mock_now += 1000;
+    selected.transport = ZMK_TRANSPORT_NONE;
+    mock_connected = false;
+    fire(ENDPOINT);
+    fire(PROFILE);
+    check(IND_STATE_LAYER, false, 0);
+    selected.transport = ZMK_TRANSPORT_BLE;
+    mock_connected = true;
+    fire(ENDPOINT);
+    fire(PROFILE);
+    check(IND_STATE_LAYER, false, 0);
+#else
+    selected.transport = ZMK_TRANSPORT_NONE;
+    fire(ENDPOINT);
 #endif
+    preferred = ZMK_TRANSPORT_USB;
     selected.transport = ZMK_TRANSPORT_USB;
     fire(ENDPOINT);
     mock_now += 1999;
@@ -259,7 +344,7 @@ int main(void) {
     indicator_event_listener(&idle);
 #if CONFIG_ZMK_SPLIT_ROLE_CENTRAL
     assert(sends == 3 && !relayed);
-    mock_now = 16500;
+    mock_now = 32500;
     check(IND_STATE_CHARGING, true, 50);
     soc = 0;
     mock_now += 500;
@@ -278,7 +363,12 @@ int main(void) {
     check(IND_STATE_BAT_BAR, true, 100);
     mock_now += 5000;
     check(IND_STATE_LAYER, false, 0);
-    zmk_battery_indicator_set_remote_layer_color(0);
+    link_status.connected = false;
+    indicator_event_listener(NULL);
+    assert(delay_ms == 0);
+    check(IND_STATE_OFF, false, 0);
+    link_status.connected = true;
+    indicator_event_listener(NULL);
     check(IND_STATE_OFF, false, 0);
     zmk_battery_indicator_set_remote_layer_color(255);
     assert(delay_ms == 0);
@@ -286,7 +376,14 @@ int main(void) {
     indicator_event_listener(&wake);
     check(IND_STATE_LAYER, false, 0);
     const zmk_event_t sleep = {ZMK_ACTIVITY_SLEEP};
+    soc = 85;
+    zmk_battery_indicator_show();
+    check(IND_STATE_BAT_BAR, true, 100);
+    fail_channel = GREEN;
     indicator_event_listener(&sleep);
+    /* Poweroff runs on this same queue before another worker can run. */
+    assert(delay_ms == -1);
+    for (int i = 0; i < 12; i++) assert(!pwm[i]);
 #if CONFIG_ZMK_SPLIT_ROLE_CENTRAL
     assert(sends == 5 && !relayed);
     fire(ENDPOINT);

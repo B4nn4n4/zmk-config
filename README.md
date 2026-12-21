@@ -340,9 +340,13 @@ On battery, the default layer stays dark except for a red warning below
 at 35% brightness by default.
 
 The left half shows output changes for two seconds over the layer color.
-USB lights all four LEDs green. Bluetooth profiles 0–3 use one LED each.
-It pulses blue when connected, pulses white when bonded and disconnected,
-and stays red when unpaired. The battery key takes priority over all of these.
+Switching to USB lights all four LEDs green. Bluetooth profiles 0–3 use one
+LED each. Profile 4 uses both outer LEDs. They pulse blue when connected,
+pulse white when bonded and disconnected, and stay red when unpaired.
+Reconnecting the same Bluetooth profile without switching outputs does
+not restart the signal. The battery key takes priority over all of these.
+If the split link drops, the right half clears the mirrored color and
+resumes its own battery or charging indication.
 
 ### Optional 80% limit for Hatsu
 
