@@ -15,6 +15,7 @@ enum hatsu_charge_display {
     HATSU_POWERED,
     HATSU_CHARGE_PULSE,
     HATSU_CHARGE_GREEN,
+    HATSU_QI_PULSE,
 };
 
 enum hatsu_charge_display hatsu_charge_display_get(void);

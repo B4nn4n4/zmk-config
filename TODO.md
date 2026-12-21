@@ -2,8 +2,9 @@
 
 ## Verify on hardware
 
-- Battery indicator states (priority order): `&bat` green bar > per-layer colors incl.
-  system=blue > solid green at ≥80% with the limit off > USB or Qi charging pulse
+- Battery indicator states (priority order): `&bat` green bar > two-second USB or
+  Bluetooth profile indication on the left > per-layer colors including blue SYSTEM
+  > solid green on external power at ≥80% with the limit off > green USB or cyan Qi pulse
   (outranks low-batt so plugged-in cells show charge progress) > SoC < 20% solid red
   (unplugged only); default layer dark otherwise.
 - Mirrored layer colors on right half: toggle num/raise/gaming/system/fusion → both

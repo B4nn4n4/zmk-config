@@ -901,13 +901,13 @@ static void poll_charge(struct k_work *work) {
         if (!dark && live.valid && reached_high)
             state = HATSU_CHARGE_GREEN;
         else if (!dark && (active || (auto_qi && qi_selected() && atomic_get(&session_active))))
-            state = HATSU_CHARGE_PULSE;
+            state = qi_selected() ? HATSU_QI_PULSE : HATSU_CHARGE_PULSE;
         else
             state = HATSU_POWERED;
     }
     enum charge_source source = !active ? CHARGE_INACTIVE : (qi_selected() ? CHARGE_QI : CHARGE_USB);
-    bool was_active = atomic_set(&charging, source) != CHARGE_INACTIVE;
-    if (atomic_set(&display, state) != (int)state || was_active != active) {
+    bool source_changed = atomic_set(&charging, source) != (int)source;
+    if (atomic_set(&display, state) != (int)state || source_changed) {
         raise_hatsu_charge_changed((struct hatsu_charge_changed){.active = active});
     }
     int delay = live.mode == PROBING                          ? 250

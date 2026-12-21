@@ -543,13 +543,18 @@ static void qi_start(void) {
     pad();
     step(500);
     assert(live.mode == SETTLING && !armed);
+#ifdef CONFIG_HATSU_QI_AUTO_CHARGE
+    /* Show Qi startup before the charger reports an active phase to BLE. */
+    assert(hatsu_charge_display_get() == HATSU_QI_PULSE);
+    assert(!hatsu_charge_active() && !hatsu_charge_is_qi());
+#endif
     step(2000);
     assert(live.mode == PROBING && armed);
     step(1000);
     assert(live.mode == VERIFYING && !armed);
 #ifdef CONFIG_HATSU_QI_AUTO_CHARGE
     assert(hatsu_qi_keep_awake());
-    assert(hatsu_charge_display_get() == HATSU_CHARGE_PULSE);
+    assert(hatsu_charge_display_get() == HATSU_QI_PULSE);
 #endif
     for (int i = 0; i < 110; i++)
         step(500);
@@ -821,7 +826,9 @@ static void test_limit(void) {
             auto_start();
         mock_mv = 4042;
         step(500);
-        assert(armed && hatsu_charge_display_get() == HATSU_CHARGE_PULSE);
+        assert(armed);
+        assert(hatsu_charge_display_get() == (use_qi ? HATSU_QI_PULSE : HATSU_CHARGE_PULSE));
+        assert(hatsu_charge_is_qi() == !!use_qi);
         mock_mv = 4043;
         int kick = last_kick;
         next_kick = 0;
@@ -842,6 +849,7 @@ static void test_limit(void) {
         assert(read_control(NULL, NULL, response, sizeof(response), 0) == 22);
         assert((response[21] & BIT(6)) && !(response[20] & (BIT(6) | BIT(4))));
         unplug();
+        assert(!hatsu_charge_is_qi());
         assert(!limit_stopped && hatsu_charge_display_get() == HATSU_ON_BATTERY);
     }
     reset();

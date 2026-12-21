@@ -51,6 +51,10 @@ class HatsuChargeControlTest(unittest.TestCase):
                              "-DCONFIG_HATSU_CHARGE_LIMIT_80=1")
 
     def test_indicator(self):
+        self.compile_and_run("battery_indicator", "hatsu_indicator", "-DCONFIG_HATSU_USB_CHARGER=1",
+                             "-DCONFIG_ZMK_SPLIT_ROLE_CENTRAL=1")
+        self.compile_and_run("battery_indicator", "hatsu_indicator", "-DCONFIG_HATSU_USB_CHARGER=1",
+                             "-DCONFIG_ZMK_SPLIT_ROLE_CENTRAL=1", "-DCONFIG_ZMK_BLE=0")
         self.compile_and_run("battery_indicator", "hatsu_indicator", "-DCONFIG_HATSU_USB_CHARGER=1")
         self.compile_and_run("battery_indicator", "hatsu_indicator")
 

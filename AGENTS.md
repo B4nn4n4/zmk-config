@@ -58,9 +58,9 @@ no local toolchain here.
   QWERTY(0)=dark), selected via `chosen { zmk,layer-colors =
   &layer_colors; }`. Layer state exists only on the central; peripherals receive the
   active color through the `lc` relay behavior (see gotchas below). Indicator states,
-  ascending precedence: dark < low-batt red (unplugged only) < charging pulse < full
-  solid green (≥80%) < layer colors < `&bat` bar; there is deliberately no
-  BT-profile display
+  ascending precedence: dark < low-batt red (unplugged only) < charging pulse
+  (green USB, cyan Qi) < solid green (powered, ≥80%, limit off) < layer colors
+  < two-second USB or Bluetooth profile indication (central only) < `&bat` bar
 - `config/hatsu_left.keymap` is the single source of truth; `config/hatsu_right.keymap`
   is a git **symlink** to it (T in `git status` = typechange). The build requires a
   file with that exact name per shield, and GLOBAL behaviors (`bootl`, `bat`) must
