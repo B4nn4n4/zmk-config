@@ -336,14 +336,20 @@ idle board may sleep immediately. This override clears on reset.
 
 ### Hatsu RGB charging indicator
 
-On each managed half, the green bar pulses throughout the Qi startup
-check and charging, including idle. On USB it pulses during active charging.
+On each managed half, the bar pulses cyan throughout the Qi startup
+check and charging, including idle. On USB it pulses green during active charging.
 Even at 0% one LED pulses. With the limit off, all four turn solid green
 at 80% for the rest of that connection. Charging can continue while green.
 With the limit on, the bar goes dark at the cutoff. Check the charger
 phase or BLE charging flag for actual charging activity.
-The battery key and layer colors still take priority while typing. On battery,
-the existing red and green thresholds apply while active and idle stays dark.
+On battery, the default layer stays dark except for a red warning below
+20% while active. Layer colors override charging and low-battery signals
+at 35% brightness by default.
+
+The left half shows output changes for two seconds over the layer color.
+USB lights all four LEDs green. Bluetooth profiles 0–3 use one LED each.
+It pulses blue when connected, pulses white when bonded and disconnected,
+and stays red when unpaired. The battery key takes priority over all of these.
 
 ### Optional 80% limit for Hatsu
 

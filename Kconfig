@@ -43,12 +43,17 @@ config ZMK_BATTERY_INDICATOR_LOW_THRESHOLD
     int "State of charge percent below which the indicator shows solid red"
     default 20
 
-config ZMK_BATTERY_INDICATOR_HIGH_THRESHOLD
-    int "State of charge percent at or above which the indicator shows a solid full bar"
-    default 80
+config ZMK_BATTERY_INDICATOR_QI_COLOR
+    hex "Qi charging pulse color (0xRRGGBB)"
+    default 0x00FFFF
+
+config ZMK_BATTERY_INDICATOR_LAYER_BRIGHTNESS
+    int "Layer indicator brightness in percent"
+    range 1 100
+    default 35
 
 config ZMK_BATTERY_INDICATOR_CHARGING
-    bool "Pulse the battery bar while USB power is connected"
+    bool "Pulse the battery bar while charging"
     default y
 
 config HATSU_BLE_VOLTAGE_DEBUG

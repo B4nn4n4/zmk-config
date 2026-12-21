@@ -227,7 +227,7 @@ static void reset(void) {
     usb = true;
     suspended = armed = stuck = no_charge = read_error = false;
     now = deadline = fault_reads = writes = fail_write = expired = request = session_active =
-        charging = display = entered = next_kick = 0;
+        charging = display = display_qi = entered = next_kick = 0;
     reached_high = limit_stopped = false;
     live = published = (struct status){0};
     mock_mv = 3261;
@@ -621,6 +621,7 @@ static void test_limit(void) {
         mock_mv = 4042;
         step(500);
         assert(armed && hatsu_charge_display_get() == HATSU_CHARGE_PULSE);
+        assert(hatsu_charge_is_qi() == !!use_qi);
         mock_mv = 4043;
         step(500);
         assert(!armed && live.mode == STOPPING && regs[1] == INHIBIT && limit_stopped);
@@ -638,6 +639,7 @@ static void test_limit(void) {
         assert(read_control(NULL, NULL, response, sizeof(response), 0) == 22);
         assert((response[21] & BIT(6)) && !(response[20] & (BIT(6) | BIT(4))));
         unplug();
+        assert(!hatsu_charge_is_qi());
         assert(!limit_stopped && hatsu_charge_display_get() == HATSU_ON_BATTERY);
     }
     reset();

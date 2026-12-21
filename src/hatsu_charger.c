@@ -98,11 +98,12 @@ BUILD_ASSERT(sizeof(struct status) == 20);
 
 static struct status live, published;
 static struct k_spinlock lock;
-static atomic_t request, expired, charging, display, session_active;
+static atomic_t request, expired, charging, display, display_qi, session_active;
 static int64_t entered, next_kick;
 static bool reached_high, limit_stopped;
 
 enum hatsu_charge_display hatsu_charge_display_get(void) { return atomic_get(&display); }
+bool hatsu_charge_is_qi(void) { return atomic_get(&display_qi) != 0; }
 bool hatsu_charge_active(void) { return atomic_get(&charging) != 0; }
 
 /* Match ZMK's lithium_ion_mv_to_pct. Its battery timer stops at idle, but
@@ -800,7 +801,9 @@ static void poll_charge(struct k_work *work) {
             state = HATSU_POWERED;
     }
     bool phase_changed = atomic_set(&charging, active) != active;
-    if (atomic_set(&display, state) != (int)state || phase_changed) {
+    bool qi = qi_selected();
+    bool source_changed = atomic_set(&display_qi, qi) != qi;
+    if (atomic_set(&display, state) != (int)state || phase_changed || source_changed) {
         raise_hatsu_charge_changed((struct hatsu_charge_changed){.active = active});
     }
     int delay = live.mode == PROBING                          ? 250
