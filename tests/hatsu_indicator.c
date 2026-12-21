@@ -341,9 +341,25 @@ int main(void) {
     assert(!pwm[10]);
     mock_now += 5001;
     check(IND_STATE_LAYER, false, 0);
+#if CONFIG_ZMK_SPLIT_ROLE_CENTRAL
+    /* GLOBAL success does not guarantee delivery. A lost clear must be
+     * sent again at idle even when the central still sees the base layer. */
+    layer = false;
+    fire(LAYER);
+    assert(sends == 3 && !relayed);
+    fire(LAYER);
+    assert(sends == 3);
+#endif
     indicator_event_listener(&idle);
 #if CONFIG_ZMK_SPLIT_ROLE_CENTRAL
-    assert(sends == 3 && !relayed);
+    assert(sends == 4 && !relayed);
+    indicator_event_listener(&wake);
+    assert(sends == 5 && !relayed);
+    layer = true;
+    fire(LAYER);
+    assert(sends == 6 && relayed == 255);
+    indicator_event_listener(&idle);
+    assert(sends == 7 && !relayed);
     mock_now = 32500;
     check(IND_STATE_CHARGING, true, 50);
     soc = 0;
@@ -385,7 +401,7 @@ int main(void) {
     assert(delay_ms == -1);
     for (int i = 0; i < 12; i++) assert(!pwm[i]);
 #if CONFIG_ZMK_SPLIT_ROLE_CENTRAL
-    assert(sends == 5 && !relayed);
+    assert(sends == 9 && !relayed);
     fire(ENDPOINT);
     assert(!output_until);
 #endif
