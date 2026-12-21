@@ -521,16 +521,15 @@ static int indicator_event_listener(const zmk_event_t *eh) {
 #endif
     if (layer_ev || activity_ev || reconnect) {
         uint32_t color = activity_state == ZMK_ACTIVITY_ACTIVE ? highest_layer_color() : 0;
-        bool changed = !last_sent_valid || color != last_sent_color;
-        if (layer_ev && !changed) {
+        /* GLOBAL success only confirms local execution. Resend on activity
+         * transitions and reconnect to recover missed BLE writes. */
+        if (layer_ev && last_sent_valid && color == last_sent_color) {
             return ZMK_EV_EVENT_BUBBLE;
         }
-        if (changed || reconnect) {
-            last_sent_valid = send_remote_layer_color(color) == 0;
-            last_sent_color = color;
-            if (layer_ev && changed && last_sent_valid) {
-                delay = K_MSEC(25);
-            }
+        last_sent_valid = send_remote_layer_color(color) == 0;
+        last_sent_color = color;
+        if (layer_ev && last_sent_valid) {
+            delay = K_MSEC(25);
         }
     }
 #endif
