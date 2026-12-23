@@ -1,189 +1,175 @@
-# AGENTS.md — zmk-config-hatsu
+# zmk-config
 
-ZMK firmware for the Angry Miao Hatsu split keyboard (nRF52840, Adafruit UF2 bootloader).
-Targets **upstream ZMK main** (Zephyr 4.1). GitHub Actions builds all firmware; there is
-no local toolchain here.
+This repository builds ZMK firmware for three split keyboards. `config/west.yml`
+tracks upstream ZMK `main`. Use the board-specific matrices and edit the shared
+keymaps in place. Preserve the Hatsu and Tractyl keymap symlinks.
 
-## Build & release flow
+- **Angry Miao Hatsu** — `build-hatsu.yaml` targets `hatsu_left//zmk` and
+  `hatsu_right//zmk`, with a separate `settings_reset` image for each half.
+  The standard left build pairs `studio-rpc-usb-uart` with `config/hatsu_left.conf`.
+  `config/hatsu_right.keymap` links to `config/hatsu_left.keymap`.
+- **Corneish Zen v2** — `build-zen.yaml` targets `corneish_zen_left//zmk` and
+  `corneish_zen_right//zmk`. Both use `config/corneish_zen.keymap`.
+- **Tractyl** — `build-tractyl.yaml` targets `nice_nano//zmk` with the
+  `tracktyl_left` and `tracktyl_right` shields. Both half keymaps link to
+  `config/tracktyl.keymap`. Keep the `tracktyl` spelling in paths and shield IDs.
 
-- Push / pull request → `.github/workflows/build-all.yml` selects affected boards
-  using `.github/build-filters.yml`; shared changes build all three boards once.
-  Board workflows are reusable and manual-only, with no independent push/PR triggers.
-  Selected pipelines run sequentially (Hatsu → Zen → Tractyl): upstream artifact
-  merges use run-wide inputs. Keep the dependency chain and explicit status checks
-  so skipped boards do not block later selections; failures stop later pipelines.
-  Download artifacts into `out/firmware/` with `gh run download <id> -D out`.
-- `build-hatsu.yaml` builds: `hatsu_left//zmk` (with `studio-rpc-usb-uart` snippet),
-  `hatsu_right//zmk`, and `settings_reset` images for both halves
-- CI iteration is the norm: expect a few push/fail/fix cycles; read failures with
-  `gh run view <id> --log-failed | grep -i error`
+## Build routing and local checks
 
-## Flashing
+- Keep `.github/workflows/build-all.yml` as the only automatic entry point.
+  `.github/build-filters.yml` selects affected boards. Shared changes and manual
+  Build All runs select all three once, even when board filters overlap.
+  The three board workflows accept only `workflow_call` and `workflow_dispatch`.
+- Preserve the Hatsu → Zen → Tractyl dependency chain and explicit status checks.
+  Upstream artifact merges use run-wide inputs. Skipped boards must allow later
+  selections to run. Failure or cancellation must stop later pipelines.
+- Keep shared sources, bindings, headers and build inputs in the shared filter.
+  Check routing locally with Python 3 and PyYAML. The battery suites also need
+  GCC. Run each suite separately from the repository root.
 
-- Normal path (no debugger): SYSTEM + `E` (left) / SYSTEM + `I` (right) → `AM_HATSU`
-  drive → copy uf2. This is the custom `&bootl` behavior (writes `0x57` to
-  `NRF_POWER->GPREGRET` then `sys_reboot()`).
-- J-Link recovery: `openocd -f interface/jlink.cfg -c "transport select swd; source
+```sh
+python3 -B -m unittest discover -s tests -v
+python3 -B -m unittest discover -s tests/usb_battery -v
+python3 -B -m unittest discover -s tests/split_battery -v
+```
+
+These host tests cover routing and battery logic. Report firmware builds and
+hardware checks separately.
+
+## Hatsu flashing and recovery
+
+- Match the artifact to the board, half and revision. For a normal update, hold
+  SYSTEM and press the QWERTY `E` position on the left or `I` on the right
+  (Colemak `F` or `U`). Copy the matching UF2 to `AM_HATSU`.
+- `&bootl` runs on the event source. Keep the direct `0x57` write to
+  `NRF_POWER->GPREGRET` before `sys_reboot(SYS_REBOOT_COLD)`. Zephyr 4 no
+  longer writes the reboot type there. The retention path is unreliable on
+  the right half.
+- For J-Link application recovery, **never mass-erase**. It destroys the
+  Adafruit UF2 bootloader at `0xf4000`. Keep the MBR at `0x0` intact.
+  Convert the UF2 to a binary with application base `0x1000` before using
+  `openocd -f interface/jlink.cfg -c "transport select swd; source
   [find target/nrf52.cfg]; init; reset halt; program <firmware>.bin 0x1000 verify reset
-  exit"` — **never mass-erase** (kills the UF2 bootloader at 0xf4000). Convert uf2→bin
-  with the python snippet used in git history (UF2 base 0x1000).
-- Settings partition at `0xd4000` size `0x20000` holds bonds; erase it via J-Link or
-  flash `settings_reset-*.uf2` to both halves when pairing is stuck.
+  exit"`.
+  `bootloader/flash.sh` is for initial bootloader installation and can erase
+  the OEM firmware permanently. Do not use it for application recovery.
+- For stuck pairing, reset settings on both halves with their respective
+  `settings_reset` images, then restore normal firmware. This clears bonds.
+  For J-Link settings recovery, erase only the storage partition at `0xd4000`
+  (size `0x20000`). See `dts/hatsu.dtsi` for the partition map.
+- SWD pads are GND/IO/CLK (+3V on left). See `bootloader/pinout.png`.
 
-## Repo layout
+## Hatsu boards and indicators
 
-- `boards/angry_miao/hatsu_{left,right}/` — HWMv2 board defs. dts/defconfig files must be
-  named `<board>_nrf52840_zmk.{dts,overlay,defconfig}` (qualifier-suffixed)
-- `dts/hatsu.dtsi` — shared: kscan transform, flash partitions, usbd, boot-magic keys
-- `dts/hatsu_physical_layout.dtsi` — 52-key layout (centi-keyunits, centi-degrees)
-- `drivers/led/aw20216s.c` — LED driver; children ordered = LED numbers, `index` prop =
-  PWM register. Callers pass child **ordinal** (`DT_NODE_CHILD_IDX`)
-- `drivers/sensor/cw2015/` — fuel gauge (read-only; no charge control exists)
-- `src/` — backlight-map (custom `zmk_backlight_*` impl), battery_indicator, behaviors.
-  Battery indicator doubles as the layer RGB display: per-layer colors live in a
-  top-level `layer_colors` node in the keymap (`compatible = "zmk,layer-colors"`, one
-  uint32 per layer index — node names are offset by one, `layer_N` = index N-1;
-  system(4)=blue, reserved/default=0), selected via `chosen { zmk,layer-colors =
-  &layer_colors; }`. Layer state exists only on the central; peripherals receive the
-  active color through the `lc` relay behavior (see gotchas below). Indicator states,
-  ascending precedence: dark < low-batt red (unplugged only) < charging pulse < full
-  solid green (≥80%) < layer colors < `&bat` bar; there is deliberately no
-  BT-profile display
-- `config/hatsu_left.keymap` is the single source of truth; `config/hatsu_right.keymap`
-  is a git **symlink** to it (T in `git status` = typechange). The build requires a
-  file with that exact name per shield, and GLOBAL behaviors (`bootl`, `bat`) must
-  exist in the right firmware's devicetree even though the peripheral resolves no
-  bindings itself. Never convert back to separate files. Custom behavior nodes live
-  in the keymap overlay (ZMK compiles keymaps against a stub dts — board dts nodes
-  are NOT visible there)
-- `src/charge_state.c` — shared across boards (Zen and Tractyl build it too):
-  drives Zephyr's BAS 1.1 Battery Level Status characteristic (`0x2BED`) from
-  `zmk_usb_is_powered()` so the BLE host can show charging state. Gated by
-  `CONFIG_ZMK_CHARGE_STATE_REPORTING`, central-only. Its `SYS_INIT` only QUEUES the
-  update onto the lowprio workqueue: Zephyr's `bas_init()` zeroes the BLS power-state
-  bitfield at the same init priority, and work items don't run until every `SYS_INIT`
-  has returned, so queueing is what makes it clobber-proof. Because it is
-  shared, `.github/build-filters.yml` selects all three board workflows for changes
-  to `src/charge_state.c`, `Kconfig` and `CMakeLists.txt`
-- `src/usb_battery.c` — shared central-only USB battery telemetry, gated by
-  `CONFIG_ZMK_USB_BATTERY_REPORTING`. Central readings are independent of BLE;
-  right readings need the internal BLE split. All three central configs set
-  `CONFIG_USB_HID_DEVICE_COUNT=3`: `HID_1` is left, `HID_2` is right. All three
-  centrals also set `CONFIG_USB_DEVICE_SN=""`: Linux 6.19 otherwise names both
-  batteries from their shared USB serial and rejects the second with `-17`.
-  Empty USB serial makes Linux use distinct HID device names. Keep the build
-  assertion requiring it for count 3; report IDs alone do not fix that kernel.
-  Application USB serial/by-id paths and battery-history identity may change;
-  BLE identity/bonds and bootloader identity do not. Studio discovery needs a
-  hardware check. Never touch ZMK's `HID_0` reports or call `usb_enable()` again. Registers at `CONFIG_ZMK_USB_HID_INIT_PRIORITY`
-  before ZMK enables USB. Report ID 1: percent + 1 (logical range 1–101), Charging
-  bit, always-zero Consumer Mute byte; this input capability prevents Linux
-  discarding the battery interface. Linux scales capacity back to percent, and
-  older kernels no longer discard a genuine empty-battery update as raw zero.
-  Uses two persistent RAM buffers per interface, advancing only when the driver
-  accepts a write, so pending DMA remains intact and aborted transfers cannot
-  strand a semaphore. Reports on USB/battery/peer events and every 30 s; never
-  wakes suspended USB. Vendor Feature 2 is `[2, available, percent, charging]`.
-  Missing/stale right data is withheld, not invented as zero/discharging. Linux
-  generic HID/UPower can still cache its last reading; strict consumers must use
-  the vendor validity flag. `.github/build-filters.yml` routes this source and the
-  split telemetry sources, headers, bindings and DT include to all three boards.
-  Local tests:
-  `python3 -B -m unittest discover -s tests/usb_battery -v` (Python + GCC required).
-- `src/split_battery.c` — private `zmk,input-split` reg 254, virtual source and
-  dedicated proxy callback; never attach a normal input listener/processors or
-  encode state in stock BAS battery bytes. Opt-in is the DT include
-  `config/telemetry/split_battery.dtsi` in all three shared keymaps. Both halves
-  must be flashed. Compile this file whenever its DT source is enabled, even if
-  the telemetry runtime option is off. `settings_reset` disables BLE but can keep
-  the keymap's input-split proxy, which still references the virtual source device.
-  Keep the inert DEVICE_DT_DEFINE outside the runtime gate and use the generic
-  kernel init priority, not an INPUT-only symbol. Runtime telemetry selects
-  `ZMK_POINTING` because upstream nests input-split under pointing; HID_0 may gain pointing
-  capabilities on previously non-pointing builds. Peripheral polls raw nRF VBUS
-  each second and sends changes/10-second heartbeats; central validates packets
-  and expires the cache after 35 seconds. Hidden behavior `sbat` sends a fresh
-  session challenge to the peripheral. Each private input packet echoes its full
-  token using both code and value fields; no ordinary MSC-code semantics apply.
-  Reject old-session packets even if delivered after reconnect. Keep `sbat` in
-  CMake and both firmware DTs; it is never key-bound. BLE host disconnects are not
-  split disconnects. Raw VBUS wiring remains hardware-unverified, Qi is not detected,
-  SOC is ZMK's cached value, and peripheral sleep/wake policy is not changed.
-  Local tests: `python3 -B -m unittest discover -s tests/split_battery -v`.
-- `config/west.yml` — pins `zmkfirmware/zmk@main`; `config/hatsu_left.conf` enables Studio
+- `boards/angry_miao/hatsu_left/` and `boards/angry_miao/hatsu_right/` contain
+  the nRF52840 HWMv2 definitions. Keep the qualified filenames
+  `<board>_nrf52840_zmk.dts` and `<board>_nrf52840_zmk_defconfig`.
+  The halves use different row and column GPIO orders. Copying one to the
+  other mirrors keys. Keep the left transform offsets.
+- `dts/hatsu.dtsi` defines the shared matrix transform, USB and boot-magic keys.
+  Keep `zmk,physical-layout` as the chosen node. The 52 keys in
+  `dts/hatsu_physical_layout.dtsi` use centi-keyunits and centi-degrees.
+- Pass the child ordinal (`DT_NODE_CHILD_IDX`) to `drivers/led/aw20216s.c`.
+  The `index` property selects the PWM register. Each LED child in
+  `led-channels` needs `#led-channel-cells = <0>;`.
+- Each half maps 26 backlight LEDs and four RGB indicators to the AW20216S
+  over SPI. `drivers/sensor/cw2015/` reads the I2C fuel gauge and wakes it
+  during initialization. It does not control charging.
+- Keep custom behavior nodes in the keymap overlay. ZMK compiles the keymap
+  against a stub devicetree without board nodes. The left central resolves
+  bindings, but the right firmware still needs the event-source `bootl` and
+  GLOBAL `bat` and `lc` nodes. The right peripheral has no keyboard USB HID output.
+- In `config/hatsu_left.keymap`, `layer_N` maps to zero-based index N.
+  Keep one RGB24 value per layer in the top-level `zmk,layer-colors` node,
+  selected by `chosen { zmk,layer-colors = &layer_colors; }`. Colemak
+  (`layer_0`) has no layer color. SYSTEM (`layer_4`, index 4) is blue.
+  Keep the table in keymap order. Nested indicator properties can disappear
+  under the inherited keymap binding. Preserve the length and nonzero color
+  assertions in `src/battery_indicator.c`.
+- The hidden GLOBAL behavior `lc` in `src/behaviors/behavior_layer_color.c`
+  sends the color of the highest active colored layer in `param1` on layer changes,
+  activity changes and peripheral reconnects. Keep it unbound. It carries
+  no power state.
+- While active, indicator priority from highest to lowest is `&bat`, layer
+  color, solid green (≥80%), USB power pulse where available, low battery
+  red (<20%), then dark. Inactive indicators are off. Green marks a display
+  threshold and does not establish charge completion. `&bl` toggles the
+  backlight on SYSTEM.
 
-## Hard-won gotchas (do not rediscover)
+## Shared battery telemetry
 
-- **Custom behavior node names must be ≤ 8 characters** or they silently fail to invoke
-  on split peripherals (nodes are named `bat`/`bootl` for this reason)
-- Zephyr ≥ 4 removed the nRF `sys_reboot(type)` → GPREGRET write; the Zephyr
-  retention/bootmode path does not work reliably on the right half. Direct GPREGRET
-  write + system reset works on both
-- Left and right half row-gpio orders differ (right is NOT a copy of the left; getting
-  this wrong mirrors all keys) — keep in sync with the original MiaoBreak dts
-- `zmk,physical-layout` (with `keys`) replaces the `zmk,matrix-transform` chosen node
-- Boards need `select ZMK_BOARD_COMPAT if BOARD_<NAME>_NRF52840_ZMK` and the
-  `uf2_boot_mode.dtsi` include; dts files need `/dts-v1/;`
-- phandle-array `led-channels` requires `#led-channel-cells = <0>;` in each LED child
-- `CONFIG_SETTINGS` must be on BOTH halves or split pairing is lost on reset
-- Right half is the BLE peripheral: no USB HID output, no keymap of its own (central
-  resolves; behaviors route by locality)
-- Nodes whose compatible matches NO loaded binding lose all non-whitelisted props
-  SILENTLY (edtlib treats the node as unbound and skips validation); with a matching
-  binding, undeclared props become a hard error instead. Keymap layer children inherit
-  the `zmk,keymap` child-binding recursively. Even a dedicated subnode binding
-  (`hatsu,layer-indicator` + `compatible` on each `indicator {}`) still dropped props in
-  CI for reasons never pinned down — do NOT retry that scheme; use the separate
-  `zmk,layer-colors` chosen node (proven to compile green). BUILD_ASSERTs in
-  battery_indicator.c (`DT_PROP_BY_IDX != 0`) catch silent drops at compile time
-- Module source files are listed EXPLICITLY in the root `CMakeLists.txt` — a new .c
-  file that isn't added compiles into NOTHING and fails silently (e.g. a behavior
-  device simply never exists; runtime name-lookup invocations just log a warning and
-  no-op). When adding sources, always extend the CMakeLists list
-- ZMK compiles several events' implementations ONLY into the central build
-  (`app/CMakeLists.txt` wraps e.g. `layer_state_changed.c`, `endpoint_changed.c`,
-  `ble_active_profile_changed.c` in the `(!SPLIT || ROLE_CENTRAL)` block). Referencing
-  their `as_*()` accessors unconditionally breaks the PERIPHERAL link — gate every
-  reference with `KEYMAP_LOCAL` (`activity_state_changed`, `battery_state_changed`,
-  `position_state_changed`, `split_peripheral_status_changed` compile on both halves)
-- `CONFIG_ZMK_USB` is `depends on (!ZMK_SPLIT || ZMK_SPLIT_ROLE_CENTRAL)` upstream, so
-  `CONFIG_ZMK_USB=y` in `hatsu_right_nrf52840_zmk_defconfig` is SILENTLY DROPPED as an
-  unmet dependency — `zmk_usb_is_powered()` can never be true on the right half no
-  matter how VBUS is wired. The "no VBUS sensing on the right half" note below may
-  therefore be a false negative: the hardware bit (`POWER->USBREGSTATUS` via
-  `nrf_power_usbregstatus_vbusdet_get()`) is readable without ZMK's USB stack and has
-  not been hardware-verified. The split battery module now uses a dedicated
-  `INPUT_EVENT` channel to carry that raw reading without forking ZMK or corrupting
-  standard battery percentages (see README limitations). Do not infer physical
-  VBUS wiring from whether the ZMK USB stack is enabled.
-- `SYS_INIT(fn, LEVEL, prio)` stringifies `prio` into the linker section name
-  `.z_init_<LEVEL><prio>_0_`, so it accepts only a decimal literal or a symbol that *is*
-  one — **arithmetic is not permitted** (`init.h` names
-  `CONFIG_KERNEL_INIT_PRIORITY_DEFAULT + 5` as the counter-example). An expression yields
-  a section no level pattern matches; it lands in the `initlevel_error` catch-all and
-  trips `ASSERT(SIZEOF(initlevel_error) == 0, "Undefined initialization levels used.")`
-  at LINK time, long after the file compiles clean. To order after another SYS_INIT at
-  the same priority, queue work instead of bumping the number
-- Layer colors mirror to the peripheral via the hidden GLOBAL behavior `lc`
-  (`src/behaviors/behavior_layer_color.c`, never bound to a key): the central invokes it
-  programmatically on layer/activity/peripheral-reconnect events, and
-  `zmk_behavior_invoke_binding()` fans GLOBAL invocations out over the split transport
-  with param1 carrying the RGB24 color. Charging pulse is not mirrored: this RGB
-  relay does not consume the separate raw-VBUS telemetry, whose hardware sensing
-  remains unverified. If upstream lands split layer-state sync (zmk issue #3376)
-  this relay can be replaced wholesale
+- This revision has no managed Hatsu charger or Qi detection. The charging
+  flags infer wired power from `zmk_usb_is_powered()` on the central and
+  raw nRF VBUS on the peripheral. Neither measures charge current or confirms
+  charge completion. Keep hardware schematics confidential.
+- The split peripheral cannot enable `CONFIG_ZMK_USB` through its defconfig.
+  `nrf_power_usbregstatus_vbusdet_get()` reads the hardware bit independently
+  of the USB stack. Physical VBUS wiring remains unverified. Telemetry adds
+  no wake source and does not change sleep policy. A sleeping peripheral
+  stops sending. Verify sleep, wake and charging behavior on hardware.
+- `src/charge_state.c` reports central wired power through BLE BAS 1.1 Battery
+  Level Status (`0x2BED`) under `CONFIG_ZMK_CHARGE_STATE_REPORTING`. Wireless
+  power stays unknown. Keep the initial update queued on the low-priority
+  workqueue because Zephyr's `bas_init()` clears the field at the same priority.
 
-## Hardware reference
+### USB reports
 
-- Per half: AW20216S (SPI) driving 26 white backlight LEDs + 4 RGB LEDs (battery bar),
-  CW2015 fuel gauge (I2C), no reset button, no charge-control interface found
-- Sleep: upstream `CONFIG_ZMK_SLEEP=y` keeps the central awake while USB/charging
-  is present (ZMK's `is_usb_power_present()` guard), so the host never deasserts
-  VBUS and overnight USB charging completes. This does NOT prove the same guard
-  works on a peripheral with no ZMK USB stack. Raw-VBUS telemetry does not change
-  sleep policy or add a wake source; a sleeping peripheral stops sending. Qi
-  charging is NOT detected by either path but still charges during deep sleep via
-  the hardware receiver (not firmware-detectable/indicatable; schematics are
-  confidential)
-- SWD pads: GND/IO/CLK (+3V on left), photo in `bootloader/pinout.png`
-- Backlight: `&bl` on SYSTEM layer; battery bar: `&bat`; profile/pair LEDs: see TODO.md
+- `src/usb_battery.c` runs on the central under `CONFIG_ZMK_USB_BATTERY_REPORTING`.
+  Register at `CONFIG_ZMK_USB_HID_INIT_PRIORITY` before ZMK enables USB.
+  Never modify ZMK's `HID_0` reports or call `usb_enable()` again.
+- All three centrals set `CONFIG_USB_HID_DEVICE_COUNT=3`. `HID_1` reports the
+  left battery independently of BLE. `HID_2` needs the internal BLE split for
+  the right battery. Keep `CONFIG_USB_DEVICE_SN=""` and its build assertion.
+  Linux 6.19 derives both battery names from a shared serial and rejects the
+  second with `-17`. Changing report IDs cannot fix this. An empty serial
+  gives distinct HID paths but can change USB by-id paths and battery history.
+  BLE bonds and bootloader identity are unaffected. Verify Studio on hardware.
+- Keep report ID 1's percent + 1 encoding (1–101), Charging bit and always-zero
+  Consumer Mute byte. Linux needs the input capability to retain the interface.
+  The offset keeps older kernels from dropping a true 0% reading.
+- Advance the two persistent RAM buffers per interface only on accepted writes
+  to protect pending DMA. Avoid semaphores that aborted transfers can strand.
+  Report on USB, battery and peer events and every 30 seconds. Never wake
+  suspended USB.
+- Withhold missing or stale right readings. Linux HID and UPower may cache old
+  values. Consumers that need validity must check `available` in vendor feature
+  report 2, `[2, available, percent, charging]`.
+
+### Split transport
+
+- All three keymaps include `config/telemetry/split_battery.dtsi`. Both halves
+  need matching firmware. Reserve `zmk,input-split` register 254 for the virtual
+  source and its dedicated proxy callback. Never attach normal input listeners
+  or processors or encode telemetry in standard BAS battery bytes.
+- Compile `src/split_battery.c` whenever the devicetree source is enabled.
+  `settings_reset` disables BLE but can retain a proxy referencing the source.
+  Keep the inert `DEVICE_DT_DEFINE` outside the runtime gate and use
+  `CONFIG_KERNEL_INIT_PRIORITY_DEFAULT` to avoid an INPUT-only dependency.
+  Runtime telemetry selects `ZMK_POINTING` because upstream nests input-split
+  under pointing. This can add pointing capabilities to `HID_0`.
+- Keep the hidden `sbat` behavior in CMake and both halves' devicetrees.
+  Never bind it to a key. Each split connection gets a fresh challenge.
+  Private MSC packets must echo the full token across the code and value
+  fields. Reject old-session packets even after reconnect. A BLE host
+  disconnect does not imply a split disconnect.
+- After the handshake, the peripheral polls raw VBUS and cached state of
+  charge every second. It sends changes and 10-second heartbeats. The central
+  validates packets and expires the cache after 35 seconds.
+
+## Build and split safeguards
+
+- Keep behavior node names invoked over the split **≤ 8 characters**.
+  Longer names can silently fail on peripherals.
+- Keep `CONFIG_SETTINGS` enabled on both halves so pairing survives resets.
+- Hatsu boards need `select ZMK_BOARD_COMPAT if BOARD_<NAME>_NRF52840_ZMK`.
+  Start each board DTS with `/dts-v1/;` and include
+  `<common/nordic/nrf52840_uf2_boot_mode.dtsi>`.
+- List new module sources under `src/` explicitly in the root `CMakeLists.txt`.
+  Missing behavior devices can otherwise fail silently at runtime.
+- Guard central-only event subscriptions and `as_*()` accessors with
+  `KEYMAP_LOCAL` as in `src/battery_indicator.c`. Layer, endpoint and active
+  BLE profile events can break peripheral linking. Activity, battery,
+  position and split peripheral status events compile on both halves.
+- `SYS_INIT` priorities must be decimal literals or symbols expanding to one.
+  Arithmetic produces invalid linker section names and fails at link time.
+  Queue work when an update must follow another initializer at the same priority.
