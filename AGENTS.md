@@ -1,23 +1,21 @@
-# AGENTS.md — zmk-config-hatsu
+# zmk-config
 
-ZMK firmware for the Angry Miao Hatsu split keyboard (nRF52840, Adafruit UF2 bootloader).
-Targets **upstream ZMK main** (Zephyr 4.1). GitHub Actions builds all firmware; there is
-no local toolchain here.
+This branch pins ZMK v0.3 in `config/west.yml`. The shared matrix in
+`build.yaml` targets Corneish Zen v2 and Tractyl. Check the path filters in
+`.github/workflows/` for the relevant board and shared builds.
 
-## Build & release flow
+## Hatsu reference only
 
-- Push to `main` → `.github/workflows/build.yml` → artifacts in `out/firmware/` after
-  `gh run download <id> -D out`
-- `build.yaml` builds: `hatsu_left//zmk` (with `studio-rpc-usb-uart` snippet),
-  `hatsu_right//zmk`, and `settings_reset` images for both halves
-- CI iteration is the norm: expect a few push/fail/fix cycles; read failures with
-  `gh run view <id> --log-failed | grep -i error`
+`build-hatsu.yaml` has an empty matrix here. Hatsu needs the newer hardware
+model on upstream ZMK main. The notes below describe retained Hatsu sources.
+Do not flash Zen or Tractyl artifacts to a Hatsu.
 
-## Flashing
+### Hatsu recovery reference
 
-- Normal path (no debugger): SYSTEM + `E` (left) / SYSTEM + `I` (right) → `AM_HATSU`
-  drive → copy uf2. This is the custom `&bootl` behavior (writes `0x57` to
-  `NRF_POWER->GPREGRET` then `sys_reboot()`).
+- Use the SYSTEM layer's `&bootl` binding on the intended half. Check
+  `config/hatsu_left.keymap` for its position. The event source writes
+  `0x57` to `NRF_POWER->GPREGRET` and reboots. Confirm the `AM_HATSU`
+  drive and matching half before copying the UF2.
 - J-Link recovery: `openocd -f interface/jlink.cfg -c "transport select swd; source
   [find target/nrf52.cfg]; init; reset halt; program <firmware>.bin 0x1000 verify reset
   exit"` — **never mass-erase** (kills the UF2 bootloader at 0xf4000). Convert uf2→bin
@@ -25,7 +23,7 @@ no local toolchain here.
 - Settings partition at `0xd4000` size `0x20000` holds bonds; erase it via J-Link or
   flash `settings_reset-*.uf2` to both halves when pairing is stuck.
 
-## Repo layout
+### Retained Hatsu sources
 
 - `boards/angry_miao/hatsu_{left,right}/` — HWMv2 board defs. dts/defconfig files must be
   named `<board>_nrf52840_zmk.{dts,overlay,defconfig}` (qualifier-suffixed)
@@ -33,27 +31,28 @@ no local toolchain here.
 - `dts/hatsu_physical_layout.dtsi` — 52-key layout (centi-keyunits, centi-degrees)
 - `drivers/led/aw20216s.c` — LED driver; children ordered = LED numbers, `index` prop =
   PWM register. Callers pass child **ordinal** (`DT_NODE_CHILD_IDX`)
-- `drivers/sensor/cw2015/` — fuel gauge (read-only; no charge control exists)
+- `drivers/sensor/cw2015/` writes the gauge's MODE register for sleep control.
+  This revision has no managed Hatsu charger.
 - `src/` — backlight-map (custom `zmk_backlight_*` impl), battery_indicator, behaviors.
   Battery indicator doubles as the layer RGB display: per-layer colors live in a
   top-level `layer_colors` node in the keymap (`compatible = "zmk,layer-colors"`, one
-  uint32 per layer index — node names are offset by one, `layer_N` = index N-1;
-  system(4)=blue, reserved/default=0), selected via `chosen { zmk,layer-colors =
+  uint32 per layer index). With zero-based indices, `layer_N` maps to entry N.
+  Here `layer_0` is dark and SYSTEM (4) is blue. Check the current keymap
+  before moving layers. The table is selected via `chosen { zmk,layer-colors =
   &layer_colors; }`. Layer state exists only on the central; peripherals receive the
-  active color through the `lc` relay behavior (see gotchas below). Indicator states,
+  active color through the `lc` relay behavior (see implementation notes below). Indicator states,
   ascending precedence: dark < low-batt red (unplugged only) < charging pulse < full
   solid green (≥80%) < layer colors < `&bat` bar; there is deliberately no
   BT-profile display
 - `config/hatsu_left.keymap` is the single source of truth; `config/hatsu_right.keymap`
-  is a git **symlink** to it (T in `git status` = typechange). The build requires a
-  file with that exact name per shield, and GLOBAL behaviors (`bootl`, `bat`) must
-  exist in the right firmware's devicetree even though the peripheral resolves no
-  bindings itself. Never convert back to separate files. Custom behavior nodes live
+  is a Git **symlink** to it. Keep the symlink and the behavior nodes in
+  both devicetrees. `bootl` runs on the event source and `bat` runs globally.
+  The central resolves bindings for both halves. Define custom behavior nodes
   in the keymap overlay (ZMK compiles keymaps against a stub dts — board dts nodes
   are NOT visible there)
-- `config/west.yml` — pins `zmkfirmware/zmk@main`; `config/hatsu_left.conf` enables Studio
+- Studio is disabled in the retained `config/hatsu_left.conf`.
 
-## Hard-won gotchas (do not rediscover)
+### Hatsu implementation notes
 
 - **Custom behavior node names must be ≤ 8 characters** or they silently fail to invoke
   on split peripherals (nodes are named `bat`/`bootl` for this reason)
@@ -91,19 +90,14 @@ no local toolchain here.
   (`src/behaviors/behavior_layer_color.c`, never bound to a key): the central invokes it
   programmatically on layer/activity/peripheral-reconnect events, and
   `zmk_behavior_invoke_binding()` fans GLOBAL invocations out over the split transport
-  with param1 carrying the RGB24 color. Limitations: charging pulse can NOT be mirrored
-  (right-half USB is charge-only, no VBUS sensing); if upstream lands split layer-state
-  sync (zmk issue #3376) this relay can be replaced wholesale
+  with param1 carrying the RGB24 color. The relay carries no charging state.
 
-## Hardware reference
+### Hatsu hardware reference
 
 - Per half: AW20216S (SPI) driving 26 white backlight LEDs + 4 RGB LEDs (battery bar),
-  CW2015 fuel gauge (I2C), no reset button, no charge-control interface found
-- Sleep: upstream `CONFIG_ZMK_SLEEP=y` keeps the device awake while USB/charging is
-  present (ZMK's `is_usb_power_present()` guard), so the host never deasserts VBUS and
-  overnight USB charging completes; it deep-sleeps only when fully unplugged. Qi
-  charging is NOT detected by ZMK (`zmk_usb_is_powered()` is the only power source
-  check) but still charges during deep sleep via the hardware receiver (not firmware-
-  detectable/indicatable; schematics are confidential)
+  CW2015 fuel gauge (I2C), no reset button.
+- This revision does not report Qi charging. USB presence alone cannot prove
+  charging progress, peripheral wake behavior or overnight charge completion.
+  Do not infer physical wiring from firmware flags. Schematics are confidential.
 - SWD pads: GND/IO/CLK (+3V on left), photo in `bootloader/pinout.png`
-- Backlight: `&bl` on SYSTEM layer; battery bar: `&bat`; profile/pair LEDs: see TODO.md
+- Backlight: `&bl` on SYSTEM layer; battery bar: `&bat`; see the keymap for bindings
