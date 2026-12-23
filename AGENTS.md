@@ -1,22 +1,18 @@
-# AGENTS.md — zmk-config-hatsu
+# zmk-config
 
-ZMK firmware for the Angry Miao Hatsu split keyboard (nRF52840, Adafruit UF2 bootloader).
-Targets **upstream ZMK main** (Zephyr 4.1). GitHub Actions builds all firmware; there is
-no local toolchain here.
+This repository builds ZMK firmware for Hatsu, Corneish Zen v2 and Tractyl.
+Check `config/west.yml` for the upstream revision. The hardware notes below
+refer to the Angry Miao Hatsu (nRF52840, Adafruit UF2 bootloader).
 
-## Build & release flow
+## Build and validation
 
-- Push / pull request → `.github/workflows/build-all.yml` selects affected boards
-  using `.github/build-filters.yml`; shared changes build all three boards once.
-  Board workflows are reusable and manual-only, with no independent push/PR triggers.
-  Selected pipelines run sequentially (Hatsu → Zen → Tractyl): upstream artifact
-  merges use run-wide inputs. Keep the dependency chain and explicit status checks
-  so skipped boards do not block later selections; failures stop later pipelines.
-  Download artifacts into `out/firmware/` with `gh run download <id> -D out`.
-- `build-hatsu.yaml` builds: `hatsu_left//zmk` (with `studio-rpc-usb-uart` snippet),
-  `hatsu_right//zmk`, and `settings_reset` images for both halves
-- CI iteration is the norm: expect a few push/fail/fix cycles; read failures with
-  `gh run view <id> --log-failed | grep -i error`
+- Check `.github/build-filters.yml` and `.github/workflows/build-all.yml`
+  for board selection. Preserve the Hatsu → Zen → Tractyl dependency chain.
+  Artifact merges share run-wide inputs. Skipped boards must allow later
+  selections to run, and failures must stop the chain.
+- Check `build-hatsu.yaml` for the standard and settings-reset images.
+  Match each artifact to its board, half and revision before flashing.
+- Run the relevant local tests in `tests/` before relying on CI.
 
 ## Flashing
 
@@ -187,7 +183,7 @@ no local toolchain here.
 ## Hardware reference
 
 - Per half: AW20216S (SPI) driving 26 white backlight LEDs + 4 RGB LEDs (battery bar),
-  CW2015 fuel gauge (I2C), no reset button. See the left debug charger probe above.
+  CW2015 fuel gauge (I2C), no reset button. See the charger notes above.
 - Sleep: keep the upstream wired power guard. On both standard Hatsu halves,
   `src/hatsu_qi_activity.h` also defers inactivity poweroff during healthy Qi
   sessions without blocking idle or Studio locking. After the 80% limit stop
@@ -195,4 +191,4 @@ no local toolchain here.
   OFF on P0.04 and must validate the source again. Right-side pin assignments,
   charging and wake remain hardware-unverified. Schematics are confidential.
 - SWD pads: GND/IO/CLK (+3V on left), photo in `bootloader/pinout.png`
-- Backlight: `&bl` on SYSTEM layer; battery bar: `&bat`; profile/pair LEDs: see TODO.md
+- Backlight: `&bl` on SYSTEM layer; battery bar: `&bat`; see the keymap for bindings
