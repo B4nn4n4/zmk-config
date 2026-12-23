@@ -12,9 +12,10 @@ Do not flash Zen or Tractyl artifacts to a Hatsu.
 
 ### Hatsu recovery reference
 
-- Normal path (no debugger): SYSTEM + `E` (left) / SYSTEM + `I` (right) → `AM_HATSU`
-  drive → copy uf2. This is the custom `&bootl` behavior (writes `0x57` to
-  `NRF_POWER->GPREGRET` then `sys_reboot()`).
+- Use the SYSTEM layer's `&bootl` binding on the intended half. Check
+  `config/hatsu_left.keymap` for its position. The event source writes
+  `0x57` to `NRF_POWER->GPREGRET` and reboots. Confirm the `AM_HATSU`
+  drive and matching half before copying the UF2.
 - J-Link recovery: `openocd -f interface/jlink.cfg -c "transport select swd; source
   [find target/nrf52.cfg]; init; reset halt; program <firmware>.bin 0x1000 verify reset
   exit"` — **never mass-erase** (kills the UF2 bootloader at 0xf4000). Convert uf2→bin
@@ -30,7 +31,8 @@ Do not flash Zen or Tractyl artifacts to a Hatsu.
 - `dts/hatsu_physical_layout.dtsi` — 52-key layout (centi-keyunits, centi-degrees)
 - `drivers/led/aw20216s.c` — LED driver; children ordered = LED numbers, `index` prop =
   PWM register. Callers pass child **ordinal** (`DT_NODE_CHILD_IDX`)
-- `drivers/sensor/cw2015/` — read-only fuel gauge. This revision has no managed Hatsu charger.
+- `drivers/sensor/cw2015/` writes the gauge's MODE register for sleep control.
+  This revision has no managed Hatsu charger.
 - `src/` — backlight-map (custom `zmk_backlight_*` impl), battery_indicator, behaviors.
   Battery indicator doubles as the layer RGB display: per-layer colors live in a
   top-level `layer_colors` node in the keymap (`compatible = "zmk,layer-colors"`, one
@@ -43,10 +45,9 @@ Do not flash Zen or Tractyl artifacts to a Hatsu.
   solid green (≥80%) < layer colors < `&bat` bar; there is deliberately no
   BT-profile display
 - `config/hatsu_left.keymap` is the single source of truth; `config/hatsu_right.keymap`
-  is a git **symlink** to it (T in `git status` = typechange). The build requires a
-  file with that exact name per shield, and GLOBAL behaviors (`bootl`, `bat`) must
-  exist in the right firmware's devicetree even though the peripheral resolves no
-  bindings itself. Never convert back to separate files. Custom behavior nodes live
+  is a Git **symlink** to it. Keep the symlink and the behavior nodes in
+  both devicetrees. `bootl` runs on the event source and `bat` runs globally.
+  The central resolves bindings for both halves. Define custom behavior nodes
   in the keymap overlay (ZMK compiles keymaps against a stub dts — board dts nodes
   are NOT visible there)
 - Studio is disabled in the retained `config/hatsu_left.conf`.
