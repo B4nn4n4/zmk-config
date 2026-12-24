@@ -23,7 +23,6 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/settings/settings.h>
-#include <zephyr/sys/atomic.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 
@@ -31,6 +30,9 @@
 #include <zmk/events/position_state_changed.h>
 
 #include "passkey_ctap2.h"
+#include "passkey_indicator.h"
+#include "passkey_presence.h"
+#include "passkey_storage.h"
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
@@ -72,11 +74,11 @@ static uint8_t resp_buf[PASSKEY_MAX_MSG_SIZE];
 
 static K_SEM_DEFINE(req_sem, 0, 1);
 static K_SEM_DEFINE(up_sem, 0, 1);
-static atomic_t up_waiting;
-static atomic_t up_cancelled;
-static atomic_t swallow_release;
-static uint32_t swallowed_pos;
-static enum passkey_up_result up_result = PASSKEY_UP_TIMEOUT;
+static struct k_spinlock presence_lock;
+static struct passkey_presence presence;
+static bool connection_changed;
+static struct passkey_reset_record reset_record;
+static bool master_read_error;
 
 static struct passkey_authenticator authenticator;
 static uint32_t sign_counter;
@@ -243,10 +245,6 @@ static bool save_pin_state_cb(void *ctx, const struct passkey_pin_state *state) 
     return true;
 }
 
-static void format_rk_key(uint8_t slot, char buf[16]) {
-    snprintf(buf, 16, "passkey/rk/%02u", (unsigned int)slot);
-}
-
 static bool save_rk_entry_cb(void *ctx, uint8_t slot, const struct passkey_rk_entry *entry) {
     ARG_UNUSED(ctx);
     if (slot >= PASSKEY_RK_MAX_SLOTS) {
@@ -264,19 +262,10 @@ static bool save_rk_entry_cb(void *ctx, uint8_t slot, const struct passkey_rk_en
 
 static bool reset_storage_cb(void *ctx, const uint8_t new_master_key[PASSKEY_MASTER_KEY_LEN]) {
     ARG_UNUSED(ctx);
-    if (settings_save_one("passkey/master", new_master_key, PASSKEY_MASTER_KEY_LEN) != 0) {
-        return false;
+    if (!passkey_reset_start(&reset_record, new_master_key)) {
+        return false; /* ensure_ready resumes cleanup before any further CTAP command. */
     }
     sign_counter = 0;
-    (void)settings_save_one("passkey/count", &sign_counter, sizeof(sign_counter));
-    (void)settings_delete("passkey/pin");
-    for (uint8_t i = 0; i < PASSKEY_RK_MAX_SLOTS; i++) {
-        if (authenticator.rk[i].valid) {
-            char key[16];
-            format_rk_key(i, key);
-            (void)settings_delete(key);
-        }
-    }
     return true;
 }
 
@@ -295,16 +284,17 @@ static int notify_chunk(struct bt_conn *conn, const uint8_t *data, size_t len) {
     return -ETIMEDOUT;
 }
 
+static uint16_t control_point_length(struct bt_conn *conn) {
+    uint16_t mtu = bt_gatt_get_mtu(conn);
+    return mtu > 23 ? MIN(mtu - 3, PASSKEY_CTRL_POINT_LEN) : 20;
+}
+
 static void send_ble_message(struct bt_conn *conn, uint8_t cmd, const uint8_t *payload,
                              size_t len) {
     if (!conn || !status_notify_enabled) {
         return;
     }
-    uint16_t mtu = bt_gatt_get_mtu(conn);
-    size_t max_chunk = (mtu > 3) ? MIN((size_t)(mtu - 3), (size_t)PASSKEY_CTRL_POINT_LEN) : 20;
-    if (max_chunk < 20) {
-        max_chunk = 20;
-    }
+    size_t max_chunk = control_point_length(conn);
 
     struct fido_ble_tx tx;
     fido_ble_tx_init(&tx, cmd, payload, len);
@@ -327,30 +317,47 @@ static void send_ble_error(struct bt_conn *conn, uint8_t err_code) {
     (void)bt_gatt_notify(conn, status_value_attr(), pkt, sizeof(pkt));
 }
 
-static enum passkey_up_result wait_up_cb(void *ctx) {
+static void cancel_request(void) {
+    k_spinlock_key_t key = k_spin_lock(&presence_lock);
+    presence.cancelled = true;
+    k_spin_unlock(&presence_lock, key);
+    k_sem_give(&up_sem);
+}
+
+static enum passkey_up_result wait_up_cb(void *ctx, bool reset) {
     struct bt_conn *conn = ctx;
-    k_sem_reset(&up_sem);
-    atomic_set(&up_cancelled, 0);
-    up_result = PASSKEY_UP_TIMEOUT;
-    atomic_set(&up_waiting, 1);
-
     int64_t deadline = k_uptime_get() + PASSKEY_UP_TIMEOUT_MS;
-    while (k_uptime_get() < deadline) {
-        if (atomic_get(&up_cancelled)) {
-            atomic_set(&up_waiting, 0);
-            return PASSKEY_UP_CANCELLED;
-        }
-        uint8_t ka = FIDO_BLE_KEEPALIVE_UPNEEDED;
-        send_ble_message(conn, FIDO_BLE_CMD_KEEPALIVE, &ka, sizeof(ka));
-
-        if (k_sem_take(&up_sem, K_MSEC(PASSKEY_KEEPALIVE_MS)) == 0) {
-            atomic_set(&up_waiting, 0);
-            return up_result;
-        }
+    k_spinlock_key_t key = k_spin_lock(&presence_lock);
+    if (presence.cancelled) {
+        k_spin_unlock(&presence_lock, key);
+        return PASSKEY_UP_CANCELLED;
+    }
+    presence.reset = reset;
+    presence.waiting = true;
+    k_spin_unlock(&presence_lock, key);
+    if (reset) {
+        passkey_reset_indicator(true);
     }
 
-    atomic_set(&up_waiting, 0);
-    return PASSKEY_UP_TIMEOUT;
+    enum passkey_up_result result;
+    for (;;) {
+        key = k_spin_lock(&presence_lock);
+        int64_t now = k_uptime_get();
+        result = presence_poll(&presence, now);
+        if (result != PASSKEY_UP_TIMEOUT || now >= deadline) {
+            presence.waiting = false;
+            k_spin_unlock(&presence_lock, key);
+            break;
+        }
+        k_spin_unlock(&presence_lock, key);
+        uint8_t ka = FIDO_BLE_KEEPALIVE_UPNEEDED;
+        send_ble_message(conn, FIDO_BLE_CMD_KEEPALIVE, &ka, sizeof(ka));
+        k_sem_take(&up_sem, K_MSEC(PASSKEY_KEEPALIVE_MS));
+    }
+    if (reset) {
+        passkey_reset_indicator(false);
+    }
+    return result;
 }
 
 static int passkey_position_listener(const zmk_event_t *eh) {
@@ -358,20 +365,13 @@ static int passkey_position_listener(const zmk_event_t *eh) {
     if (!ev) {
         return ZMK_EV_EVENT_BUBBLE;
     }
-
-    if (ev->state && atomic_cas(&up_waiting, 1, 0)) {
-        swallowed_pos = ev->position;
-        atomic_set(&swallow_release, 1);
-        up_result = PASSKEY_UP_CONFIRMED;
+    k_spinlock_key_t key = k_spin_lock(&presence_lock);
+    bool handled = presence_key(&presence, ev->position, ev->state, k_uptime_get());
+    k_spin_unlock(&presence_lock, key);
+    if (handled) {
         k_sem_give(&up_sem);
         return ZMK_EV_EVENT_HANDLED;
     }
-
-    if (!ev->state && atomic_get(&swallow_release) && ev->position == swallowed_pos) {
-        atomic_set(&swallow_release, 0);
-        return ZMK_EV_EVENT_HANDLED;
-    }
-
     return ZMK_EV_EVENT_BUBBLE;
 }
 
@@ -381,11 +381,19 @@ ZMK_SUBSCRIPTION(passkey_up, zmk_position_state_changed);
 static int passkey_settings_set(const char *name, size_t len, settings_read_cb read_cb,
                                 void *cb_arg) {
     if (strcmp(name, "master") == 0) {
-        if (len != sizeof(authenticator.master_key) ||
-            read_cb(cb_arg, authenticator.master_key, len) != (ssize_t)len) {
-            return -EINVAL;
+        master_read_error = true;
+        if (len == sizeof(reset_record)) {
+            if (read_cb(cb_arg, &reset_record, len) != (ssize_t)len || reset_record.pending != 1) {
+                return -EINVAL;
+            }
+        } else {
+            if (len != sizeof(authenticator.master_key) ||
+                read_cb(cb_arg, authenticator.master_key, len) != (ssize_t)len) {
+                return -EINVAL;
+            }
+            authenticator.master_key_ready = true;
         }
-        authenticator.master_key_ready = true;
+        master_read_error = false;
         return 0;
     }
     if (strcmp(name, "count") == 0) {
@@ -423,6 +431,16 @@ static bool ensure_ready(void) {
         }
         crypto_ready = true;
     }
+    if (master_read_error) {
+        return false;
+    }
+    if (reset_record.pending) {
+        if (!passkey_reset_commit(&reset_record)) {
+            return false;
+        }
+        passkey_finish_reset(&authenticator, reset_record.master);
+        sign_counter = 0;
+    }
     if (!authenticator.master_key_ready) {
         if (psa_generate_random(authenticator.master_key, sizeof(authenticator.master_key)) !=
             PSA_SUCCESS) {
@@ -450,6 +468,10 @@ static void passkey_thread_fn(void *p1, void *p2, void *p3) {
 
         k_mutex_lock(&state_lock, K_FOREVER);
         struct bt_conn *conn = active_conn ? bt_conn_ref(active_conn) : NULL;
+        if (connection_changed) {
+            authenticator.next_assert.count = 0;
+            connection_changed = false;
+        }
         uint8_t cmd = pending_cmd;
         uint16_t len = pending_len;
         k_mutex_unlock(&state_lock);
@@ -503,11 +525,13 @@ static ssize_t write_control_point(struct bt_conn *conn, const struct bt_gatt_at
     k_mutex_lock(&state_lock, K_FOREVER);
 
     if (chunk[0] == FIDO_BLE_CMD_CANCEL) {
+        if (active_conn != conn) {
+            k_mutex_unlock(&state_lock);
+            return len;
+        }
         fido_ble_rx_reset(&rx_state);
         if (request_busy) {
-            atomic_set(&up_cancelled, 1);
-            up_result = PASSKEY_UP_CANCELLED;
-            k_sem_give(&up_sem);
+            cancel_request();
         }
         k_mutex_unlock(&state_lock);
         return len;
@@ -524,6 +548,7 @@ static ssize_t write_control_point(struct bt_conn *conn, const struct bt_gatt_at
             bt_conn_unref(active_conn);
         }
         active_conn = bt_conn_ref(conn);
+        connection_changed = true;
         fido_ble_rx_reset(&rx_state);
     }
 
@@ -532,6 +557,10 @@ static ssize_t write_control_point(struct bt_conn *conn, const struct bt_gatt_at
         pending_cmd = rx_state.cmd;
         pending_len = rx_state.total_len;
         memcpy(pending_req, rx_state.buf, pending_len);
+        k_sem_reset(&up_sem);
+        k_spinlock_key_t key = k_spin_lock(&presence_lock);
+        presence_begin(&presence);
+        k_spin_unlock(&presence_lock, key);
         request_busy = true;
         k_mutex_unlock(&state_lock);
         k_sem_give(&req_sem);
@@ -550,7 +579,7 @@ static ssize_t write_control_point(struct bt_conn *conn, const struct bt_gatt_at
 static ssize_t read_control_point_len(struct bt_conn *conn, const struct bt_gatt_attr *attr,
                                       void *buf, uint16_t len, uint16_t offset) {
     uint8_t val[2];
-    sys_put_be16(PASSKEY_CTRL_POINT_LEN, val);
+    sys_put_be16(control_point_length(conn), val);
     return bt_gatt_attr_read(conn, attr, buf, len, offset, val, sizeof(val));
 }
 
@@ -603,9 +632,7 @@ static void passkey_disconnected(struct bt_conn *conn, uint8_t reason) {
         status_notify_enabled = false;
         fido_ble_rx_reset(&rx_state);
         if (request_busy) {
-            atomic_set(&up_cancelled, 1);
-            up_result = PASSKEY_UP_CANCELLED;
-            k_sem_give(&up_sem);
+            cancel_request();
         }
     }
     k_mutex_unlock(&state_lock);

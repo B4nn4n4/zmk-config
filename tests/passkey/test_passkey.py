@@ -1,6 +1,12 @@
 """Host unit tests for src/passkey_cbor.c and src/passkey_ctap2.c."""
 
+import asyncio
+import contextlib
 import ctypes
+import io
+import runpy
+from types import SimpleNamespace
+from unittest.mock import patch
 import hashlib
 import hmac
 from pathlib import Path
@@ -8,6 +14,8 @@ import struct
 import subprocess
 import tempfile
 import unittest
+
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -92,40 +100,20 @@ def p256_verify_der(pub_x, pub_y, hash_bytes, der_sig):
     return pt is not None and (pt[0] % P256_N) == r
 
 
-# Self-contained 16-byte block CBC cipher (Feistel + SHA-256) for host tests.
-def _feistel_block(key, block, decrypt=False):
-    l, r = block[:8], block[8:]
-    rounds = range(3, -1, -1) if decrypt else range(4)
-    for rnd in rounds:
-        f = hashlib.sha256(key + bytes([rnd]) + (l if decrypt else r)).digest()[:8]
-        if decrypt:
-            l, r = bytes(a ^ b for a, b in zip(r, f)), l
-        else:
-            l, r = r, bytes(a ^ b for a, b in zip(l, f))
-    return l + r
+# Exercise the same AES-256-CBC primitive as the BLE client. This replaces the
+# self-contained 16-byte block CBC cipher (Feistel + SHA-256) for host tests.
+def cbc(key, data, encrypt):
+    cipher = Cipher(algorithms.AES(key), modes.CBC(bytes(16)))
+    op = cipher.encryptor() if encrypt else cipher.decryptor()
+    return op.update(data) + op.finalize()
 
 
-def mock_cbc_encrypt(key, data):
-    assert len(data) % 16 == 0
-    iv = b"\x00" * 16
-    out = bytearray()
-    for i in range(0, len(data), 16):
-        xored = bytes(a ^ b for a, b in zip(data[i : i + 16], iv))
-        iv = _feistel_block(key, xored, decrypt=False)
-        out.extend(iv)
-    return bytes(out)
+def aes_encrypt(key, data):
+    return cbc(key, data, True)
 
 
-def mock_cbc_decrypt(key, data):
-    assert len(data) % 16 == 0
-    iv = b"\x00" * 16
-    out = bytearray()
-    for i in range(0, len(data), 16):
-        blk = data[i : i + 16]
-        dec = _feistel_block(key, blk, decrypt=True)
-        out.extend(a ^ b for a, b in zip(dec, iv))
-        iv = blk
-    return bytes(out)
+def aes_decrypt(key, data):
+    return cbc(key, data, False)
 
 
 def cbor_encode(obj):
@@ -231,7 +219,7 @@ PUBKEY_CB = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.POINTER(ctyp
 SIGN_CB = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.POINTER(ctypes.c_uint8), ctypes.POINTER(ctypes.c_uint8))
 ECDH_CB = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.POINTER(ctypes.c_uint8), ctypes.POINTER(ctypes.c_uint8), ctypes.POINTER(ctypes.c_uint8))
 AES_CB = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.POINTER(ctypes.c_uint8), ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t)
-UP_CB = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p)
+UP_CB = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_bool)
 COUNT_CB = ctypes.CFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p)
 UPTIME_CB = ctypes.CFUNCTYPE(ctypes.c_int64, ctypes.c_void_p)
 SAVE_PIN_CB = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.POINTER(PasskeyPinState))
@@ -267,6 +255,7 @@ class PasskeyNextAssertion(ctypes.Structure):
         ("rp_id_hash", ctypes.c_uint8 * 32),
         ("client_data_hash", ctypes.c_uint8 * 32),
         ("slots", ctypes.c_uint8 * 32),
+        ("last_ms", ctypes.c_int64),
     ]
 
 
@@ -362,6 +351,8 @@ class PasskeyCoreTest(unittest.TestCase):
         self.rand_seed = 0
         self.sign_count = 0
         self.up_result = 0
+        self.fail_sign = False
+        self.fail_reset = False
         self.up_calls = 0
         self.uptime = 5000
         self.saved_pins = 0
@@ -388,6 +379,8 @@ class PasskeyCoreTest(unittest.TestCase):
             return True
 
         def sign_cb(_ctx, priv, h, out):
+            if self.fail_sign:
+                return False
             sig = p256_sign_hash(ctypes.string_at(priv, 32), ctypes.string_at(h, 32))
             ctypes.memmove(out, sig, 64)
             return True
@@ -400,16 +393,17 @@ class PasskeyCoreTest(unittest.TestCase):
             return True
 
         def aes_enc_cb(_ctx, key, inp, out, length):
-            res = mock_cbc_encrypt(ctypes.string_at(key, 32), ctypes.string_at(inp, length))
+            res = aes_encrypt(ctypes.string_at(key, 32), ctypes.string_at(inp, length))
             ctypes.memmove(out, res, length)
             return True
 
         def aes_dec_cb(_ctx, key, inp, out, length):
-            res = mock_cbc_decrypt(ctypes.string_at(key, 32), ctypes.string_at(inp, length))
+            res = aes_decrypt(ctypes.string_at(key, 32), ctypes.string_at(inp, length))
             ctypes.memmove(out, res, length)
             return True
 
-        def up_cb(_ctx):
+        def up_cb(_ctx, reset):
+            self.reset_prompt = reset
             self.up_calls += 1
             return self.up_result
 
@@ -429,6 +423,8 @@ class PasskeyCoreTest(unittest.TestCase):
             return True
 
         def reset_cb(_ctx, _new_master):
+            if self.fail_reset:
+                return False
             self.resets += 1
             self.sign_count = 0
             self.saved_rks.clear()
@@ -493,7 +489,7 @@ class PasskeyCoreTest(unittest.TestCase):
         self.assertEqual(info[5], 1024)
         self.assertEqual(info[6], [1])
 
-    def test_client_pin_and_discoverable_credentials_and_reset(self):
+    def test_initial_retries_and_short_pin(self):
         # 1. Initial retries = 8
         status, body = self.send_ctap(0x06, cbor_encode({1: 1, 2: 1}))
         self.assertEqual(status, 0x00)
@@ -502,18 +498,24 @@ class PasskeyCoreTest(unittest.TestCase):
         # 2. Reject short PIN (< 4 bytes)
         cli_cose, secret = self.client_ecdh()
         bad_pin = b"123".ljust(64, b"\x00")
-        bad_enc = mock_cbc_encrypt(secret, bad_pin)
+        bad_enc = aes_encrypt(secret, bad_pin)
         bad_auth = hmac.new(secret, bad_enc, hashlib.sha256).digest()[:16]
         status, _ = self.send_ctap(0x06, cbor_encode({1: 1, 2: 3, 3: cli_cose, 4: bad_auth, 5: bad_enc}))
         self.assertEqual(status, 0x37)
 
+    def set_pin(self):
+        cli_cose, secret = self.client_ecdh()
         # 3. Set PIN = "1234"
         pin1 = b"1234".ljust(64, b"\x00")
-        pin1_enc = mock_cbc_encrypt(secret, pin1)
+        pin1_enc = aes_encrypt(secret, pin1)
         pin1_auth = hmac.new(secret, pin1_enc, hashlib.sha256).digest()[:16]
         status, _ = self.send_ctap(0x06, cbor_encode({1: 1, 2: 3, 3: cli_cose, 4: pin1_auth, 5: pin1_enc}))
         self.assertEqual(status, 0x00)
 
+        return cli_cose, secret
+
+    def test_registration_requires_configured_pin(self):
+        self.set_pin()
         # GetInfo now reports clientPin = True
         status, body = self.send_ctap(0x04)
         self.assertTrue(cbor_decode(body)[0][4]["clientPin"])
@@ -530,24 +532,32 @@ class PasskeyCoreTest(unittest.TestCase):
         status, _ = self.send_ctap(0x01, cbor_encode(base_mc))
         self.assertEqual(status, 0x36)
 
+    def test_wrong_pin_and_retry_recovery(self):
+        cli_cose, secret = self.set_pin()
         # 4. Wrong PIN decrements retries
-        wrong_hash_enc = mock_cbc_encrypt(secret, hashlib.sha256(b"9999").digest()[:16])
+        wrong_hash_enc = aes_encrypt(secret, hashlib.sha256(b"9999").digest()[:16])
         status, _ = self.send_ctap(0x06, cbor_encode({1: 1, 2: 5, 3: cli_cose, 6: wrong_hash_enc}))
         self.assertEqual(status, 0x31)
         status, body = self.send_ctap(0x06, cbor_encode({1: 1, 2: 1}))
         self.assertEqual(cbor_decode(body)[0][3], 7)
 
-        # 5. Re-run key agreement (rotated after bad PIN) and getPINToken with "1234"
-        cli_cose, secret = self.client_ecdh()
-        ok_hash_enc = mock_cbc_encrypt(secret, hashlib.sha256(b"1234").digest()[:16])
-        status, body = self.send_ctap(0x06, cbor_encode({1: 1, 2: 5, 3: cli_cose, 6: ok_hash_enc}))
-        self.assertEqual(status, 0x00)
-        pin_token = mock_cbc_decrypt(secret, cbor_decode(body)[0][2])
-        self.assertEqual(len(pin_token), 32)
-        # Retries reset to 8
+        self.get_token()
         status, body = self.send_ctap(0x06, cbor_encode({1: 1, 2: 1}))
         self.assertEqual(cbor_decode(body)[0][3], 8)
 
+    def get_token(self):
+        # 5. Re-run key agreement (rotated after bad PIN) and getPINToken with "1234"
+        cli_cose, secret = self.client_ecdh()
+        ok_hash_enc = aes_encrypt(secret, hashlib.sha256(b"1234").digest()[:16])
+        status, body = self.send_ctap(0x06, cbor_encode({1: 1, 2: 5, 3: cli_cose, 6: ok_hash_enc}))
+        self.assertEqual(status, 0x00)
+        pin_token = aes_decrypt(secret, cbor_decode(body)[0][2])
+        self.assertEqual(len(pin_token), 32)
+        return pin_token
+
+    def test_two_accounts_and_signatures(self):
+        self.set_pin()
+        pin_token = self.get_token()
         # 6. Register two discoverable credentials (alice and bob) with UV
         pubkeys = {}
         for uid, uname in ((b"uid-alice", "alice"), (b"uid-bob", "bob")):
@@ -602,19 +612,38 @@ class PasskeyCoreTest(unittest.TestCase):
         status, _ = self.send_ctap(0x08)
         self.assertEqual(status, 0x30)
 
+    def test_change_pin(self):
+        cli_cose, secret = self.set_pin()
         # 9. ChangePIN "1234" -> "5678"
-        pin2_enc = mock_cbc_encrypt(secret, b"5678".ljust(64, b"\x00"))
-        old_hash_enc = mock_cbc_encrypt(secret, hashlib.sha256(b"1234").digest()[:16])
+        pin2_enc = aes_encrypt(secret, b"5678".ljust(64, b"\x00"))
+        old_hash_enc = aes_encrypt(secret, hashlib.sha256(b"1234").digest()[:16])
         chg_auth = hmac.new(secret, pin2_enc + old_hash_enc, hashlib.sha256).digest()[:16]
         status, _ = self.send_ctap(
             0x06,
             cbor_encode({1: 1, 2: 4, 3: cli_cose, 4: chg_auth, 5: pin2_enc, 6: old_hash_enc}),
         )
         self.assertEqual(status, 0x00)
-        new_hash_enc = mock_cbc_encrypt(secret, hashlib.sha256(b"5678").digest()[:16])
+        new_hash_enc = aes_encrypt(secret, hashlib.sha256(b"5678").digest()[:16])
         status, _ = self.send_ctap(0x06, cbor_encode({1: 1, 2: 5, 3: cli_cose, 6: new_hash_enc}))
         self.assertEqual(status, 0x00)
 
+    def test_storage_error_never_reports_reset_success(self):
+        self.register(b"alice")
+        self.fail_reset = True
+        self.assertEqual(self.send_ctap(7)[0], 0x7f)
+        self.assertTrue(self.auth.rk[0].valid)
+        self.assertEqual(self.resets, 0)
+
+    def test_reset(self):
+        self.register(b"alice")
+        self.set_pin()
+        cdh_ga = hashlib.sha256(b"assert-rk").digest()
+        self.up_result = 2
+        self.assertEqual(self.send_ctap(0x07)[0], 0x2d)
+        self.assertTrue(self.reset_prompt)
+        self.assertTrue(self.auth.rk[0].valid)
+        self.assertEqual(self.resets, 0)
+        self.up_result = 0
         # 10. Reset rejected after 10 s boot window, accepted within 10 s
         self.uptime = 15000
         status, _ = self.send_ctap(0x07)
@@ -627,6 +656,134 @@ class PasskeyCoreTest(unittest.TestCase):
         self.assertFalse(cbor_decode(body)[0][4]["clientPin"])
         status, _ = self.send_ctap(0x02, cbor_encode({1: "example.com", 2: cdh_ga}))
         self.assertEqual(status, 0x2E)
+
+    def register(self, user, name="alice", resident=True):
+        request = {
+            1: hashlib.sha256(user).digest(), 2: {"id": "example.com"},
+            3: {"id": user, "name": name}, 4: [{"alg": -7, "type": "public-key"}],
+            7: {"rk": resident},
+        }
+        status, body = self.send_ctap(1, cbor_encode(request))
+        self.assertFalse(self.reset_prompt)
+        if self.fail_sign:
+            self.assertEqual(status, 0x7f)
+            return
+        self.assertEqual(status, 0)
+        return cbor_decode(body)[0][2][55:119]
+
+    def assertion(self, credential=None, token=None):
+        request = {1: "example.com", 2: bytes(32)}
+        if credential:
+            request[3] = [{"id": credential, "type": "public-key"}]
+        if token:
+            request[6] = hmac.new(token, request[2], hashlib.sha256).digest()[:16]
+            request[7] = 1
+        status, body = self.send_ctap(2, cbor_encode(request))
+        self.assertEqual(status, 0)
+        return cbor_decode(body)[0]
+
+    def test_failed_registration_preserves_existing_account_and_empty_slot(self):
+        original = self.register(b"alice")
+        self.saved_rks.clear()
+        self.fail_sign = True
+        self.register(b"alice")
+        self.register(b"bob")
+        self.fail_sign = False
+        self.assertFalse(self.saved_rks)
+        result = self.assertion()
+        self.assertEqual(result[1]["id"], original)
+        self.assertNotIn(5, result)
+
+    def test_allow_list_identifies_only_resident_accounts(self):
+        resident = self.register(b"alice")
+        other = self.register(b"bob", resident=False)
+        self.assertEqual(self.assertion(resident)[4], {"id": b"alice"})
+        self.assertNotIn(4, self.assertion(other))
+
+    def test_unicode_truncation(self):
+        self.register(b"alice", "a" * 31 + "é")
+        self.register(b"bob", "b" * 30 + "éx")
+        self.set_pin()
+        self.assertEqual(self.assertion(token=self.get_token())[4]["name"], "a" * 31)
+        self.assertEqual(cbor_decode(self.send_ctap(8)[1])[0][4]["name"], "b" * 30 + "é")
+
+    def test_next_assertion_timeout_and_renewal(self):
+        for uid in (b"a", b"b", b"c"):
+            self.register(uid)
+        self.assertion()
+        self.uptime += 30000
+        self.assertEqual(self.send_ctap(8)[0], 0)
+        self.uptime += 29000
+        self.assertEqual(self.send_ctap(8)[0], 0)
+        self.assertion()
+        self.uptime += 30001
+        self.assertEqual(self.send_ctap(8)[0], 0x30)
+        self.assertion()
+        self.send_ctap(4)
+        self.assertEqual(self.send_ctap(8)[0], 0x30)
+
+    def test_host_client_at_minimum_mtu(self):
+        # Exercise the actual CLI, CBOR and ClientPIN with a 20-byte ATT payload.
+        test = self
+        rx = FidoBleRx()
+        writes = []
+
+        class Link:
+            services = SimpleNamespace(get_characteristic=lambda _: SimpleNamespace(
+                max_write_without_response_size=20))
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                pass
+
+            async def read_gatt_char(self, uuid):
+                return b"\x00\x40" if uuid == cli["FIDO_CTRL_POINT_LEN"] else b"\x20"
+
+            async def start_notify(self, uuid, notify):
+                self.notify = notify
+
+            async def stop_notify(self, uuid):
+                pass
+
+            async def write_gatt_char(self, uuid, data, response):
+                if response:
+                    test.assertEqual(data, b"\x20")
+                    return
+                writes.append(len(data))
+                test.assertLessEqual(len(data), 20)
+                status = test.lib.fido_ble_rx_feed(ctypes.byref(rx), data, len(data))
+                if status == 0:
+                    return
+                test.assertEqual(status, 1)
+                body = bytes(rx.buf[:rx.total_len])
+                if rx.cmd == cli["CMD_MSG"]:
+                    code, result = test.send_ctap(body[0], body[1:])
+                    body = bytes([code]) + result
+                self.notify(None, bytes([rx.cmd]) + struct.pack(">H", len(body)) + body[:17])
+                for seq, start in enumerate(range(17, len(body), 19)):
+                    self.notify(None, bytes([seq]) + body[start:start + 19])
+
+        with patch.dict("sys.modules", {"bleak": SimpleNamespace(BleakClient=lambda _: Link())}):
+            cli = runpy.run_path(str(ROOT / "host/passkey-ble-poc.py"))
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            asyncio.run(cli["run"](SimpleNamespace(address="test", pin="test-pin", rk=True)))
+        self.assertIn("GetAssertion OK: flags=0x05", output.getvalue())
+        self.assertEqual(max(writes), 20)
+        self.assertEqual(self.up_calls, 2)
+
+    def test_firmware_components(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for header in ("settings/settings.h", "bluetooth/bluetooth.h", "bluetooth/uuid.h"):
+                stub = Path(tmp) / "zephyr" / header
+                stub.parent.mkdir(parents=True, exist_ok=True)
+                stub.touch()
+            binary = Path(tmp) / "components"
+            subprocess.run(["gcc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                            "-I", tmp, "-I", SRC, Path(__file__).with_name("components.c"),
+                            "-o", binary], check=True)
+            subprocess.run([binary], check=True)
 
     def test_ble_framing_fragmentation_and_reassembly(self):
         payload = bytes(range(256))[:120]

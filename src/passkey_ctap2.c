@@ -445,11 +445,11 @@ static bool parse_descriptor_id(struct cbor_reader *r, const uint8_t **id, size_
     return *id != NULL;
 }
 
-static uint8_t check_up(struct passkey_authenticator *auth) {
+static uint8_t check_up(struct passkey_authenticator *auth, bool reset) {
     if (!auth->ops.wait_user_presence) {
-        return CTAP1_ERR_SUCCESS;
+        return CTAP2_ERR_OPERATION_DENIED;
     }
-    enum passkey_up_result up = auth->ops.wait_user_presence(auth->ops.ctx);
+    enum passkey_up_result up = auth->ops.wait_user_presence(auth->ops.ctx, reset);
     if (up == PASSKEY_UP_CONFIRMED) {
         return CTAP1_ERR_SUCCESS;
     }
@@ -480,8 +480,6 @@ static int find_rk_slot(const struct passkey_authenticator *auth, const uint8_t 
 
 static size_t handle_make_credential(struct passkey_authenticator *auth, const uint8_t *cbor,
                                      size_t cbor_len, uint8_t *resp, size_t resp_cap) {
-    auth->next_assert.count = 0;
-
     struct cbor_reader r;
     cbor_reader_init(&r, cbor, cbor_len);
     size_t pairs;
@@ -726,7 +724,7 @@ static size_t handle_make_credential(struct passkey_authenticator *auth, const u
         }
     }
 
-    uint8_t up_status = check_up(auth);
+    uint8_t up_status = check_up(auth, false);
     if (up_status != CTAP1_ERR_SUCCESS) {
         return write_status(resp, resp_cap, up_status);
     }
@@ -745,28 +743,6 @@ static size_t handle_make_credential(struct passkey_authenticator *auth, const u
         !auth->ops.p256_public_key(auth->ops.ctx, priv, pub_x, pub_y)) {
         memset(priv, 0, sizeof(priv));
         return write_status(resp, resp_cap, CTAP1_ERR_OTHER);
-    }
-
-    if (opt_rk) {
-        struct passkey_rk_entry entry;
-        memset(&entry, 0, sizeof(entry));
-        entry.valid = 1;
-        entry.user_id_len = (uint8_t)user_id_len;
-        memcpy(entry.rp_id_hash, rp_id_hash, 32);
-        memcpy(entry.nonce, cred_id, PASSKEY_CRED_NONCE_LEN);
-        memcpy(entry.user_id, user_id, user_id_len);
-        if (user_name && user_name_len > 0) {
-            size_t n = user_name_len < PASSKEY_RK_USER_NAME_MAX ? user_name_len
-                                                                : PASSKEY_RK_USER_NAME_MAX;
-            entry.user_name_len = (uint8_t)n;
-            memcpy(entry.user_name, user_name, n);
-        }
-        if (auth->ops.save_rk_entry && !auth->ops.save_rk_entry(auth->ops.ctx, (uint8_t)rk_slot,
-                                                                &entry)) {
-            memset(priv, 0, sizeof(priv));
-            return write_status(resp, resp_cap, CTAP1_ERR_OTHER);
-        }
-        auth->rk[rk_slot] = entry;
     }
 
     uint8_t cose_key[96];
@@ -828,6 +804,33 @@ static size_t handle_make_credential(struct passkey_authenticator *auth, const u
     if (w.error) {
         return write_status(resp, resp_cap, CTAP1_ERR_OTHER);
     }
+
+    /* Preserve the previous account until signing and encoding have succeeded. */
+    if (opt_rk) {
+        struct passkey_rk_entry entry;
+        memset(&entry, 0, sizeof(entry));
+        entry.valid = 1;
+        entry.user_id_len = (uint8_t)user_id_len;
+        memcpy(entry.rp_id_hash, rp_id_hash, 32);
+        memcpy(entry.nonce, cred_id, PASSKEY_CRED_NONCE_LEN);
+        memcpy(entry.user_id, user_id, user_id_len);
+        if (user_name && user_name_len > 0) {
+            size_t n = user_name_len < PASSKEY_RK_USER_NAME_MAX ? user_name_len
+                                                                : PASSKEY_RK_USER_NAME_MAX;
+            /* A CBOR text string must end at a UTF-8 code point boundary. */
+            while (n && n < user_name_len && ((uint8_t)user_name[n] & 0xc0) == 0x80) {
+                n--;
+            }
+            entry.user_name_len = (uint8_t)n;
+            memcpy(entry.user_name, user_name, n);
+        }
+        if (auth->ops.save_rk_entry && !auth->ops.save_rk_entry(auth->ops.ctx, (uint8_t)rk_slot,
+                                                                &entry)) {
+            return write_status(resp, resp_cap, CTAP1_ERR_OTHER);
+        }
+        auth->rk[rk_slot] = entry;
+    }
+
     return 1 + w.len;
 }
 
@@ -912,8 +915,6 @@ static size_t build_assertion_response(struct passkey_authenticator *auth,
 
 static size_t handle_get_assertion(struct passkey_authenticator *auth, const uint8_t *cbor,
                                    size_t cbor_len, uint8_t *resp, size_t resp_cap) {
-    auth->next_assert.count = 0;
-
     struct cbor_reader r;
     cbor_reader_init(&r, cbor, cbor_len);
     size_t pairs;
@@ -1055,13 +1056,22 @@ static size_t handle_get_assertion(struct passkey_authenticator *auth, const uin
                 return write_status(resp, resp_cap, CTAP2_ERR_NO_CREDENTIALS);
             }
             if (opt_up) {
-                uint8_t up_status = check_up(auth);
+                uint8_t up_status = check_up(auth, false);
                 if (up_status != CTAP1_ERR_SUCCESS) {
                     return write_status(resp, resp_cap, up_status);
                 }
             }
+            const struct passkey_rk_entry *resident = NULL;
+            for (size_t i = 0; i < PASSKEY_RK_MAX_SLOTS; i++) {
+                const struct passkey_rk_entry *entry = &auth->rk[i];
+                if (entry->valid && memcmp(entry->rp_id_hash, rp_id_hash, 32) == 0 &&
+                    memcmp(entry->nonce, matched_id, PASSKEY_CRED_NONCE_LEN) == 0) {
+                    resident = entry;
+                    break;
+                }
+            }
             return build_assertion_response(auth, rp_id_hash, client_data_hash, matched_id, flags,
-                                            NULL, false, 1, resp, resp_cap);
+                                            resident, false, 1, resp, resp_cap);
         }
     }
 
@@ -1078,7 +1088,7 @@ static size_t handle_get_assertion(struct passkey_authenticator *auth, const uin
     }
 
     if (opt_up) {
-        uint8_t up_status = check_up(auth);
+        uint8_t up_status = check_up(auth, false);
         if (up_status != CTAP1_ERR_SUCCESS) {
             return write_status(resp, resp_cap, up_status);
         }
@@ -1091,7 +1101,10 @@ static size_t handle_get_assertion(struct passkey_authenticator *auth, const uin
         return write_status(resp, resp_cap, CTAP1_ERR_OTHER);
     }
 
-    if (match_count > 1) {
+    size_t written = build_assertion_response(auth, rp_id_hash, client_data_hash, cred_id, flags,
+                                              first, uv_verified, match_count, resp, resp_cap);
+    if (match_count > 1 && written > 1 && auth->ops.uptime_ms) {
+        auth->next_assert.last_ms = auth->ops.uptime_ms(auth->ops.ctx);
         auth->next_assert.count = match_count;
         auth->next_assert.index = 1;
         auth->next_assert.flags = flags;
@@ -1101,22 +1114,19 @@ static size_t handle_get_assertion(struct passkey_authenticator *auth, const uin
         memcpy(auth->next_assert.slots, matched_slots, match_count);
     }
 
-    return build_assertion_response(auth, rp_id_hash, client_data_hash, cred_id, flags, first,
-                                    uv_verified, match_count, resp, resp_cap);
+    return written;
 }
 
 static size_t handle_get_next_assertion(struct passkey_authenticator *auth, uint8_t *resp,
                                         size_t resp_cap) {
-    if (auth->next_assert.count <= 1 || auth->next_assert.index >= auth->next_assert.count) {
+    if (auth->next_assert.count <= 1 || auth->next_assert.index >= auth->next_assert.count ||
+        !auth->ops.uptime_ms ||
+        auth->ops.uptime_ms(auth->ops.ctx) - auth->next_assert.last_ms > PASSKEY_NEXT_ASSERTION_MS) {
         auth->next_assert.count = 0;
         return write_status(resp, resp_cap, CTAP2_ERR_NOT_ALLOWED);
     }
 
-    uint8_t slot = auth->next_assert.slots[auth->next_assert.index++];
-    if (auth->next_assert.index >= auth->next_assert.count) {
-        auth->next_assert.count = 0;
-    }
-
+    uint8_t slot = auth->next_assert.slots[auth->next_assert.index];
     const struct passkey_rk_entry *entry = &auth->rk[slot];
     if (!entry->valid) {
         return write_status(resp, resp_cap, CTAP2_ERR_NOT_ALLOWED);
@@ -1129,10 +1139,15 @@ static size_t handle_get_next_assertion(struct passkey_authenticator *auth, uint
         return write_status(resp, resp_cap, CTAP1_ERR_OTHER);
     }
 
-    return build_assertion_response(auth, auth->next_assert.rp_id_hash,
-                                    auth->next_assert.client_data_hash, cred_id,
-                                    auth->next_assert.flags, entry,
-                                    auth->next_assert.include_user_name, 1, resp, resp_cap);
+    size_t written = build_assertion_response(
+        auth, auth->next_assert.rp_id_hash, auth->next_assert.client_data_hash, cred_id,
+        auth->next_assert.flags, entry, auth->next_assert.include_user_name, 1, resp, resp_cap);
+    if (written <= 1 || ++auth->next_assert.index >= auth->next_assert.count) {
+        auth->next_assert.count = 0;
+    } else {
+        auth->next_assert.last_ms = auth->ops.uptime_ms(auth->ops.ctx);
+    }
+    return written;
 }
 
 static uint8_t verify_client_pin_hash(struct passkey_authenticator *auth,
@@ -1214,8 +1229,6 @@ static uint8_t decode_and_hash_new_pin(struct passkey_authenticator *auth,
 
 static size_t handle_client_pin(struct passkey_authenticator *auth, const uint8_t *cbor,
                                 size_t cbor_len, uint8_t *resp, size_t resp_cap) {
-    auth->next_assert.count = 0;
-
     struct cbor_reader r;
     cbor_reader_init(&r, cbor, cbor_len);
     size_t pairs;
@@ -1453,12 +1466,10 @@ static size_t handle_client_pin(struct passkey_authenticator *auth, const uint8_
 }
 
 static size_t handle_reset(struct passkey_authenticator *auth, uint8_t *resp, size_t resp_cap) {
-    auth->next_assert.count = 0;
-
-    if (auth->ops.uptime_ms && auth->ops.uptime_ms(auth->ops.ctx) > PASSKEY_RESET_WINDOW_MS) {
+    if (!auth->ops.uptime_ms || auth->ops.uptime_ms(auth->ops.ctx) > PASSKEY_RESET_WINDOW_MS) {
         return write_status(resp, resp_cap, CTAP2_ERR_NOT_ALLOWED);
     }
-    uint8_t up_status = check_up(auth);
+    uint8_t up_status = check_up(auth, true);
     if (up_status != CTAP1_ERR_SUCCESS) {
         return write_status(resp, resp_cap, up_status);
     }
@@ -1467,20 +1478,26 @@ static size_t handle_reset(struct passkey_authenticator *auth, uint8_t *resp, si
     if (!auth->ops.random_bytes(auth->ops.ctx, new_master, sizeof(new_master))) {
         return write_status(resp, resp_cap, CTAP1_ERR_OTHER);
     }
-    if (auth->ops.reset_storage && !auth->ops.reset_storage(auth->ops.ctx, new_master)) {
+    if (!auth->ops.reset_storage || !auth->ops.reset_storage(auth->ops.ctx, new_master)) {
         memset(new_master, 0, sizeof(new_master));
         return write_status(resp, resp_cap, CTAP1_ERR_OTHER);
     }
 
-    memcpy(auth->master_key, new_master, sizeof(new_master));
+    passkey_finish_reset(auth, new_master);
     memset(new_master, 0, sizeof(new_master));
+    return write_status(resp, resp_cap, CTAP1_ERR_SUCCESS);
+}
+
+void passkey_finish_reset(struct passkey_authenticator *auth, const uint8_t new_master[32]) {
+    memcpy(auth->master_key, new_master, PASSKEY_MASTER_KEY_LEN);
+    auth->master_key_ready = true;
+    auth->next_assert.count = 0;
     memset(&auth->pin, 0, sizeof(auth->pin));
     auth->pin.retries = PASSKEY_PIN_MAX_RETRIES;
     auth->pin_boot_failures = 0;
     auth->pin_token_ready = false;
     auth->ecdh_ready = false;
     memset(auth->rk, 0, sizeof(auth->rk));
-    return write_status(resp, resp_cap, CTAP1_ERR_SUCCESS);
 }
 
 size_t passkey_ctap2_handle(struct passkey_authenticator *auth, const uint8_t *req, size_t req_len,
@@ -1489,6 +1506,9 @@ size_t passkey_ctap2_handle(struct passkey_authenticator *auth, const uint8_t *r
         return write_status(resp, resp_cap, CTAP1_ERR_OTHER);
     }
     uint8_t cmd = req[0];
+    if (cmd != CTAP2_CMD_GET_NEXT_ASSERTION) {
+        auth->next_assert.count = 0;
+    }
     switch (cmd) {
     case CTAP2_CMD_GET_INFO:
         return handle_get_info(auth, resp, resp_cap);

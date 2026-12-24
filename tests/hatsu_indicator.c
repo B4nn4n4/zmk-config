@@ -10,6 +10,10 @@
 #define CONFIG_ZMK_SPLIT 1
 #ifdef CONFIG_HATSU_USB_CHARGER
 #define CONFIG_ZMK_SPLIT_ROLE_CENTRAL 1
+#define CONFIG_ZMK_PASSKEY_BLE 1
+typedef int atomic_t;
+#define atomic_get(p) (*(p))
+#define atomic_set(p, v) (*(p) = (v))
 #define CONFIG_USB_DEVICE_STACK 1
 #else
 #define CONFIG_ZMK_SPLIT_ROLE_CENTRAL 0
@@ -104,6 +108,15 @@ int main(void) {
     check(IND_STATE_CHARGING, true, 50);
     assert(pwm[7] == 50 && pwm[10] == 0);
     layer = true;
+    passkey_reset_indicator(true);
+    tick = 0;
+    check(IND_STATE_RESET, true, 0);
+    assert(pwm[RED] == 100);
+    tick = 3;
+    check(IND_STATE_RESET, true, 100);
+    assert(pwm[BLUE] == 100 && pwm[RED] == 100);
+    passkey_reset_indicator(false);
+    tick = 5;
 #else
     zmk_battery_indicator_set_remote_layer_color(255);
 #endif

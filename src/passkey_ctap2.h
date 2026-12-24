@@ -76,6 +76,7 @@
 #define PASSKEY_PIN_MAX_RETRIES 8
 #define PASSKEY_PIN_BOOT_FAIL_LIMIT 3
 #define PASSKEY_RESET_WINDOW_MS 10000
+#define PASSKEY_NEXT_ASSERTION_MS 30000
 
 #define PASSKEY_RK_MAX_SLOTS 32
 #define PASSKEY_RK_USER_ID_MAX 64
@@ -119,7 +120,7 @@ struct passkey_ops {
                                size_t len);
     bool (*aes256_cbc_decrypt)(void *ctx, const uint8_t key[32], const uint8_t *in, uint8_t *out,
                                size_t len);
-    enum passkey_up_result (*wait_user_presence)(void *ctx);
+    enum passkey_up_result (*wait_user_presence)(void *ctx, bool reset);
     uint32_t (*next_sign_count)(void *ctx);
     int64_t (*uptime_ms)(void *ctx);
     bool (*save_pin_state)(void *ctx, const struct passkey_pin_state *state);
@@ -135,6 +136,7 @@ struct passkey_next_assertion {
     uint8_t rp_id_hash[32];
     uint8_t client_data_hash[32];
     uint8_t slots[PASSKEY_RK_MAX_SLOTS];
+    int64_t last_ms;
 };
 
 struct passkey_authenticator {
@@ -192,6 +194,8 @@ void fido_ble_tx_init(struct fido_ble_tx *tx, uint8_t cmd, const uint8_t *payloa
 size_t fido_ble_tx_next(struct fido_ble_tx *tx, uint8_t *out, size_t max_chunk);
 
 size_t passkey_ecdsa_rs_to_der(const uint8_t rs[64], uint8_t out[72]);
+
+void passkey_finish_reset(struct passkey_authenticator *auth, const uint8_t new_master[32]);
 
 size_t passkey_ctap2_handle(struct passkey_authenticator *auth, const uint8_t *req, size_t req_len,
                             uint8_t *resp, size_t resp_cap);

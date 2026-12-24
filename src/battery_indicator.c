@@ -41,6 +41,12 @@
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
+#ifdef CONFIG_ZMK_PASSKEY_BLE
+#include <zephyr/sys/atomic.h>
+#include "passkey_indicator.h"
+static atomic_t reset_prompt;
+#endif
+
 #define RED 0
 #define GREEN 1
 #define BLUE 2
@@ -101,6 +107,7 @@ enum indicator_state {
     IND_STATE_LAYER,
     IND_STATE_FULL,
     IND_STATE_CHARGING,
+    IND_STATE_RESET,
 };
 
 static enum indicator_state last_state = IND_STATE_OFF;
@@ -195,6 +202,11 @@ static enum indicator_state evaluate_state(void) {
         return IND_STATE_OFF;
     }
 
+#ifdef CONFIG_ZMK_PASSKEY_BLE
+    if (atomic_get(&reset_prompt)) {
+        return IND_STATE_RESET;
+    }
+#endif
     const bool active = activity_state == ZMK_ACTIVITY_ACTIVE;
     if (active && k_uptime_get() < bat_show_until) {
         return IND_STATE_BAT_BAR;
@@ -248,7 +260,7 @@ static enum indicator_state evaluate_state(void) {
 }
 
 static bool state_needs_ticks(enum indicator_state state) {
-    return state == IND_STATE_BAT_BAR || state == IND_STATE_CHARGING;
+    return state == IND_STATE_BAT_BAR || state == IND_STATE_CHARGING || state == IND_STATE_RESET;
 }
 
 static void render(enum indicator_state state) {
@@ -264,6 +276,9 @@ static void render(enum indicator_state state) {
     }
 
     switch (state) {
+    case IND_STATE_RESET:
+        set_all_leds((tick / 3) % 2 ? 0xFFFFFF : 0xFF0000, 255);
+        break;
     case IND_STATE_OFF:
         set_all_leds(0, 0);
         break;
@@ -312,6 +327,13 @@ static void indicator_work_handler(struct k_work *work) {
 }
 
 K_WORK_DEFINE(indicator_work, indicator_work_handler);
+
+#ifdef CONFIG_ZMK_PASSKEY_BLE
+void passkey_reset_indicator(bool show) {
+    atomic_set(&reset_prompt, show);
+    k_work_submit_to_queue(zmk_workqueue_lowprio_work_q(), &indicator_work);
+}
+#endif
 
 void zmk_battery_indicator_set_remote_layer_color(uint32_t color) {
     remote_layer_color = color;

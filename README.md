@@ -10,6 +10,29 @@ Unified ZMK config for **3 keyboards × 2 base layouts** — Hatsu / Corneish Ze
 | Zen v2 | `corneish_zen_left//zmk`, `corneish_zen_right//zmk` | `config/corneish_zen.keymap` | `corneish_zen.conf` |
 | Tractyl | `nice_nano//zmk + tracktyl_left/right` | `config/tracktyl.keymap` (symlinks) | `tracktyl*.conf` + `config/boards/shields/tracktyl/` |
 
+## Experimental BLE passkeys on Hatsu Left
+
+The standard left image advertises the FIDO service alongside HID and battery.
+Use disposable test accounts. The proof of concept supports ClientPIN v1 and
+up to 32 discoverable credentials. The host must support CTAP over BLE.
+Registration and login consume the next keypress when the host requests user presence.
+
+**Authenticator reset invalidates all credentials and removes the PIN.**
+Send the reset request within 10 seconds of boot. While the left LED bar
+flashes red and white, hold positions 36 and 37 together for three seconds.
+These are the two unused keys directly below the left alpha rows. Releasing
+either key restarts the hold. The prompt expires after 30 seconds.
+
+Once the device records a confirmed reset, it retries interrupted cleanup
+before processing the next CTAP command, even after a reboot. A storage
+error does not guarantee that the old credentials remain usable.
+
+Run the passkey tests with Python, GCC and `cryptography` installed.
+
+```sh
+python3 -B -m unittest discover -s tests/passkey -v
+```
+
 ## Shared layouts
 
 - `config/layouts/alphas.h` — QWERTY vs Colemak (plain) per-row macros (`QW_R*`, `CM_R*`). Geometries differ so only letters are shared, not full `bindings` vectors.

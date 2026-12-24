@@ -218,7 +218,11 @@ async def run(args):
         print(f"Connected: controlPointLength={cp_len}, serviceRevision=0x{rev.hex()}")
         await client.write_gatt_char(FIDO_SVC_REV_BITFIELD, b"\x20", response=True)
 
-        session = FidoBleSession(client, min(cp_len, 64))
+        control = client.services.get_characteristic(FIDO_CTRL_POINT)
+        chunk_len = min(cp_len, control.max_write_without_response_size)
+        if chunk_len < 20:
+            raise RuntimeError(f"FIDO BLE requires 20-byte writes, got {chunk_len}")
+        session = FidoBleSession(client, chunk_len)
         await client.start_notify(FIDO_STATUS, session.on_notify)
 
         cmd, data = await session.exchange(CMD_PING, b"hatsu-passkey-ping")

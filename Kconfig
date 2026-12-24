@@ -165,7 +165,7 @@ config ZMK_USB_BATTERY_REPORTING
 
 config ZMK_PASSKEY_BLE
     bool "Experimental FIDO2/CTAP2 passkey authenticator over BLE GATT (0xFFFD)"
-    depends on ZMK_BLE && SETTINGS
+    depends on ZMK_BLE && SETTINGS_NVS && BOARD_HATSU_LEFT && ZMK_BATTERY_INDICATOR
     depends on !ZMK_SPLIT || ZMK_SPLIT_ROLE_CENTRAL
     select MBEDTLS
     select MBEDTLS_PSA_CRYPTO_C
@@ -183,8 +183,9 @@ config ZMK_PASSKEY_BLE
       Exposes the standard FIDO BLE GATT service (0xFFFD) on the central half
       with CTAP2 GetInfo, MakeCredential, GetAssertion, GetNextAssertion,
       ClientPIN v1, Reset, and discoverable credentials (rk) using ES256 keys
-      derived from a persistent NVS master secret. Any keypress confirms User
-      Presence and is swallowed so it does not type into the host.
+      derived from a persistent NVS master secret. Registration and login
+      consume a keypress. Reset requires holding positions 36 and 37 together
+      for three seconds while the left LED bar flashes red and white.
 
 DT_COMPAT_ZMK_BOOT_MAGIC_KEY := zmk,boot-magic-key
 

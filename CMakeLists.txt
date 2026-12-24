@@ -61,3 +61,14 @@ elseif(CONFIG_ZMK_SPLIT_BATTERY_TELEMETRY)
   set_property(SOURCE "${activity_source}" TARGET_DIRECTORY app APPEND PROPERTY
                COMPILE_OPTIONS "-include${CMAKE_CURRENT_SOURCE_DIR}/src/split_battery_activity.h")
 endif()
+
+if(CONFIG_ZMK_PASSKEY_BLE)
+  set(ble_source "${APPLICATION_SOURCE_DIR}/src/ble.c")
+  file(STRINGS "${ble_source}" advertised_uuids REGEX "BT_UUID_16_ENCODE")
+  list(LENGTH advertised_uuids uuid_lines)
+  if(NOT uuid_lines EQUAL 2 OR NOT advertised_uuids MATCHES "BT_DATA_UUID16_SOME.*BT_UUID_HIDS_VAL.*BT_UUID_BAS_VAL")
+    message(FATAL_ERROR "ZMK advertising changed. Review the Hatsu FIDO UUID list.")
+  endif()
+  set_property(SOURCE "${ble_source}" TARGET_DIRECTORY app APPEND PROPERTY
+               COMPILE_OPTIONS "-include${CMAKE_CURRENT_SOURCE_DIR}/src/passkey_advertising.h")
+endif()
