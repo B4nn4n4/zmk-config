@@ -79,9 +79,9 @@ Identity regressions:
 - Actual source compilation rejects a nonempty shared USB serial with three HID
   instances, before two interfaces can produce colliding native battery names.
 - `test_usb_identity.py` checks explicit empty-serial settings on all three
-  centrals. Its Linux 6.19 naming model reproduces the shared-serial collision,
-  then checks distinct HID-device-name fallback and the loss of stable history
-  identifiers on re-enumeration. This is a source-based model, not kernel execution.
+  centrals. Linux 6.19 uses the shared serial when present, which can cause a
+  collision. Empty serials allow distinct HID device names that may change on
+  re-enumeration. The tests do not run the kernel naming code.
 - These tests do not execute Zephyr's USB string-descriptor generator, perform a
   complete firmware build, or prove Studio/USB host discovery without a serial.
   Hardware verification still needs two native battery entries, no `-17` error,

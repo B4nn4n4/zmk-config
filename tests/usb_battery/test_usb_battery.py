@@ -246,13 +246,11 @@ class UsbBatteryTests(unittest.TestCase):
         self.assertEqual(applications, [(1, ((0x0C, 0x01),))])
         self.assertEqual(report_ids, {1, 2})
         self.assertEqual(offsets, {("input", 1): 24, ("feature", 2): 24})
-        self.assertTrue(all(1 + bits // 8 == 4 for bits in offsets.values()))
         self.assertEqual(len(fields), 6)
         inputs = [field for field in fields if field["type"] == "input"]
         features = [field for field in fields if field["type"] == "feature"]
         self.assertEqual([field["id"] for field in inputs], [1] * 5)
         self.assertEqual([field["offset"] for field in inputs], [0, 8, 9, 16, 17])
-        self.assertEqual([field["offset"] + 8 for field in inputs], [8, 16, 17, 24, 25])
         self.assertEqual([field["size"] for field in inputs], [8, 1, 7, 1, 7])
         self.assertEqual([field["count"] for field in inputs], [1] * 5)
         self.assertEqual([field["flags"] for field in inputs], [2, 2, 3, 2, 3])
@@ -260,12 +258,8 @@ class UsbBatteryTests(unittest.TestCase):
             [field["usages"] for field in inputs],
             [((0x06, 0x20),), ((0x85, 0x44),), (), ((0x0C, 0xE2),), ()],
         )
-        self.assertEqual((inputs[0]["minimum"], inputs[0]["maximum"]), (1, 101))
         # Match generic Linux scaling; raw zero is never needed, even at true 0%.
-        for percent in range(101):
-            wire_value = percent + 1
-            self.assertNotEqual(wire_value, 0)
-            self.assertEqual((wire_value - 1) * 100 // (101 - 1), percent)
+        self.assertEqual((inputs[0]["minimum"], inputs[0]["maximum"]), (1, 101))
         self.assertEqual((inputs[1]["minimum"], inputs[1]["maximum"]), (0, 1))
         self.assertEqual((inputs[3]["minimum"], inputs[3]["maximum"]), (0, 1))
         self.assertEqual(len(features), 1)

@@ -90,8 +90,9 @@ runtime, ZMK runtime headers, or INPUT init-priority symbol is available.
 
 Unlike the normal role harness, its `DEVICE_DT_DEFINE` mock emits an externally
 linked device object. A separate proxy translation unit references the modeled
-`__device_dts_ord_196` symbol and must link and run. Four negative controls omit
-the source and require an undefined-device link error. The test also parses the
+`__device_dts_ord_196` symbol and must link and run in all four variants.
+One negative control links the same proxy without the source and requires an
+undefined-device link error. The proxy uses neither variant flag. The test also parses the
 production CMake source gate and models it with the DT node enabled and runtime
 disabled, so changing the source back to the runtime gate breaks the regression.
 
