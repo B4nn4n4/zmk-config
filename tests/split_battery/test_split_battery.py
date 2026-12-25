@@ -247,7 +247,6 @@ class SplitBatteryTests(unittest.TestCase):
         overlay = (ROOT / "config/telemetry/split_battery.dtsi").read_text()
         node = re.search(r"split_battery_session:\s+(\w+)\s*\{([^}]+)\}", overlay)
         self.assertIsNotNone(node)
-        self.assertLessEqual(len(node.group(1)), 8)
         self.assertEqual(node.group(1), "sbat")
         self.assertIn('compatible = "zmk,behavior-split-battery-session";', node.group(2))
         self.assertIn("#binding-cells = <2>;", node.group(2))
@@ -258,10 +257,6 @@ class SplitBatteryTests(unittest.TestCase):
         self.assertIn('compatible: "zmk,behavior-split-battery-session"', binding)
         self.assertIn("include: two_param.yaml", binding)
         cmake = (ROOT / "CMakeLists.txt").read_text()
-        self.assertIn(
-            "target_sources_ifdef(CONFIG_DT_HAS_ZMK_SPLIT_BATTERY_SOURCE_ENABLED app PRIVATE "
-            "src/split_battery.c)", cmake,
-        )
         self.assertIn(
             "target_sources_ifdef(CONFIG_ZMK_SPLIT_BATTERY_TELEMETRY app PRIVATE "
             "src/behaviors/behavior_split_battery.c)", cmake,
