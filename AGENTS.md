@@ -45,14 +45,14 @@ hardware checks separately.
   `NRF_POWER->GPREGRET` before `sys_reboot(SYS_REBOOT_COLD)`. Zephyr 4 no
   longer writes the reboot type there. The retention path is unreliable on
   the right half.
-- For J-Link application recovery, **never mass-erase**. It destroys the
-  Adafruit UF2 bootloader at `0xf4000`. Keep the MBR at `0x0` intact.
+- For J-Link application recovery, the MBR is at `0x0` and the Adafruit
+  UF2 bootloader is at `0xf4000`. A mass erase destroys both.
   Convert the UF2 to a binary with application base `0x1000` before using
   `openocd -f interface/jlink.cfg -c "transport select swd; source
   [find target/nrf52.cfg]; init; reset halt; program <firmware>.bin 0x1000 verify reset
   exit"`.
   `bootloader/flash.sh` is for initial bootloader installation and can erase
-  the OEM firmware permanently. Do not use it for application recovery.
+  the OEM firmware permanently.
 - For stuck pairing, reset settings on both halves with their respective
   `settings_reset` images, then restore normal firmware. This clears bonds.
   For J-Link settings recovery, erase only the storage partition at `0xd4000`
@@ -101,7 +101,7 @@ hardware checks separately.
 - This revision has no managed Hatsu charger or Qi detection. The charging
   flags infer wired power from `zmk_usb_is_powered()` on the central and
   raw nRF VBUS on the peripheral. Neither measures charge current or confirms
-  charge completion. Keep hardware schematics confidential.
+  charge completion.
 - The split peripheral cannot enable `CONFIG_ZMK_USB` through its defconfig.
   `nrf_power_usbregstatus_vbusdet_get()` reads the hardware bit independently
   of the USB stack. Physical VBUS wiring remains unverified. Telemetry adds
