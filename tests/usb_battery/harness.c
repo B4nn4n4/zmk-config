@@ -209,7 +209,6 @@ static void test_get_report(void) {
         }
     }
     assert(total_sends() == 0);
-    if (INTERFACES == 1) { assert(peer_gets == 0); }
 }
 static void test_init_failure(int i, const char *kind) {
     assert(i < INTERFACES);

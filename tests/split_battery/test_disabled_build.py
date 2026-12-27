@@ -198,14 +198,12 @@ class DisabledBuildTests(unittest.TestCase):
         self.assert_disabled_variant(0, "zero")
 
     def test_negative_control_omitted_source_has_undefined_device(self):
-        for central in (0, 1):
-            for telemetry in ("undefined", "zero"):
-                with self.subTest(central=central, telemetry=telemetry):
-                    linked, _ = self.build_variant(central, telemetry, omit_source=True)
-                    self.assertNotEqual(linked.returncode, 0)
-                    diagnostics = linked.stdout + linked.stderr
-                    self.assertIn(DEVICE_SYMBOL, diagnostics)
-                    self.assertRegex(diagnostics, r"undefined reference|undefined symbol")
+        # Only the proxy is linked here. It reads neither role nor telemetry flags.
+        linked, _ = self.build_variant(1, "undefined", omit_source=True)
+        self.assertNotEqual(linked.returncode, 0)
+        diagnostics = linked.stdout + linked.stderr
+        self.assertIn(DEVICE_SYMBOL, diagnostics)
+        self.assertRegex(diagnostics, r"undefined reference|undefined symbol")
 
 
 if __name__ == "__main__":
