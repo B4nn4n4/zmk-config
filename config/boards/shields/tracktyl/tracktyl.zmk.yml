@@ -5,7 +5,6 @@ type: shield
 url: https://github.com/b4nn4n4
 requires:
   - pro_micro
-exposes:
 features:
   - keys
   - pointer

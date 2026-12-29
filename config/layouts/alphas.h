@@ -48,17 +48,3 @@
 #define QW_R3R3 CMMA
 #define QW_R3R4 DOT
 #define QW_R3R5 FSLH
-
-/* ── Homerow mod helpers ──
- * Use as: &bhm LSHIFT QW_R2L1  etc. Macros below expand to full 4-key holds
- * for convenience but keep &bhm explicit in keymap for readability.
- */
-
-/* ── Shared non-alpha rows (NUM / NAV etc) ──
- * Centralize numbers & nav to unify across boards. Boards trim/&trans pad
- * where physical keys fewer.
- */
-#define NUM_ROW1_F  F7 F5 F3 F1 F9  F10 F2 F4 F6 F8
-#define NUM_ROW2_N  N7 N5 N3 N1 N9  N0 N2 N4 N6 N8
-#define NAV_ROW1    ESC HOME UP END PLUS  NONE NONE NONE NONE DEL
-#define NAV_ROW2    TAB LEFT DOWN RIGHT MINUS  NONE LCTRL LGUI LALT K_CMENU
