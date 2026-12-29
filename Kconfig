@@ -177,11 +177,9 @@ config ZMK_USB_BATTERY_REPORTING
       explicit validity for raw readers. Central reporting does
       not require BLE or the BLE reporting option; the split relay requires BLE.
 
-DT_COMPAT_ZMK_BOOT_MAGIC_KEY := zmk,boot-magic-key
-
 config ZMK_BOOT_MAGIC_KEY
     bool "Enable actions when keys are held at boot"
-    default $(dt_compat_enabled,$(DT_COMPAT_ZMK_BOOT_MAGIC_KEY))
+    default DT_HAS_ZMK_BOOT_MAGIC_KEY_ENABLED
 
 config ZMK_BOOT_MAGIC_KEY_TIMEOUT_MS
     int "Milliseconds to wait for a boot magic key at startup"
