@@ -17,7 +17,6 @@
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(aw20216s, CONFIG_LED_LOG_LEVEL);
 
-#define AW20216S_MIN_BRIGHTNESS 0
 #define AW20216S_MAX_BRIGHTNESS 100
 
 #define AW20216S_SPI_SPEC_CONF (SPI_WORD_SET(8) | SPI_TRANSFER_MSB | SPI_OP_MODE_MASTER)
@@ -25,7 +24,6 @@ LOG_MODULE_REGISTER(aw20216s, CONFIG_LED_LOG_LEVEL);
 struct aw20216s_config {
 	struct spi_dt_spec spi;
 	struct gpio_dt_spec enable;
-	struct gpio_dt_spec sync;
 	const uint8_t *channel_map;
 	uint8_t channel_map_len;
 	uint8_t current_limit;
@@ -160,7 +158,6 @@ static const struct led_driver_api aw20216s_led_api = {
 	static const struct aw20216s_config aw20216s_##id##_cfg = {                              \
 		.spi = SPI_DT_SPEC_INST_GET(id, AW20216S_SPI_SPEC_CONF, 0),                      \
 		.enable = GPIO_DT_SPEC_INST_GET_OR(id, en_gpios, {0}),                           \
-		.sync = GPIO_DT_SPEC_INST_GET_OR(id, sync_gpios, {0}),                           \
 		.channel_map = aw20216s_##id##_channel_map,                                      \
 		.channel_map_len = ARRAY_SIZE(aw20216s_##id##_channel_map),                      \
 		.current_limit = DT_INST_PROP(id, current_limit),                                \

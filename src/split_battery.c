@@ -300,7 +300,6 @@ bool hatsu_split_set_limit(uint32_t nonce, uint8_t policy) {
 static uint32_t last_sent_nonce;
 static uint32_t last_sent_packet;
 static int64_t last_sent_ms;
-static bool sent_once;
 
 bool zmk_split_battery_get_peer(struct zmk_split_battery_state *state) { return false; }
 
@@ -354,7 +353,7 @@ static void telemetry_tick(struct k_work *work) {
     const uint32_t packet = (nonce << 16) | tag | level | (charging ? PACKET_CHARGING : 0U);
     const int64_t now = k_uptime_get();
 
-    if (level <= 100 && (!sent_once || nonce != last_sent_nonce || packet != last_sent_packet ||
+    if (level <= 100 && (nonce != last_sent_nonce || packet != last_sent_packet ||
                          now - last_sent_ms >= HEARTBEAT_MS)) {
         int ret = input_report(DEVICE_DT_GET(TELEMETRY_SOURCE), INPUT_EV_MSC,
                                (uint16_t)(nonce >> 16), (int32_t)packet, true, K_NO_WAIT);
@@ -363,7 +362,6 @@ static void telemetry_tick(struct k_work *work) {
             last_sent_nonce = nonce;
             last_sent_packet = packet;
             last_sent_ms = now;
-            sent_once = true;
         }
     }
 

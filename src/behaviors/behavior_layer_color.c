@@ -8,12 +8,9 @@
 
 #include <zephyr/device.h>
 #include <drivers/behavior.h>
-#include <zephyr/logging/log.h>
 
 #include <zmk/behavior.h>
 #include <zmk/battery_indicator.h>
-
-LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
 #if DT_HAS_COMPAT_STATUS_OKAY(DT_DRV_COMPAT)
 

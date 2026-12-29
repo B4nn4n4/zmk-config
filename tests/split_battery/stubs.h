@@ -12,7 +12,6 @@
 #define CONFIG_ZMK_INPUT_SPLIT 1
 #define CONFIG_ZMK_SPLIT_BLE_CENTRAL_PERIPHERALS 1
 #define CONFIG_KERNEL_INIT_PRIORITY_DEFAULT 40
-#define CONFIG_INPUT_INIT_PRIORITY 50
 #define CONFIG_APPLICATION_INIT_PRIORITY 90
 #define IS_ENABLED(value) (value)
 #define BIT(n) (1U << (n))
@@ -89,7 +88,6 @@ struct behavior_driver_api {
     static const struct behavior_driver_api *const registered_behavior = api
 
 #define INPUT_EV_MSC 4
-#define INPUT_MSC_RAW 3
 struct input_event {
     const struct device *dev;
     bool sync;

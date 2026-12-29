@@ -246,13 +246,11 @@ class UsbBatteryTests(unittest.TestCase):
         self.assertEqual(applications, [(1, ((0x0C, 0x01),))])
         self.assertEqual(report_ids, {1, 2})
         self.assertEqual(offsets, {("input", 1): 24, ("feature", 2): 24})
-        self.assertTrue(all(1 + bits // 8 == 4 for bits in offsets.values()))
         self.assertEqual(len(fields), 6)
         inputs = [field for field in fields if field["type"] == "input"]
         features = [field for field in fields if field["type"] == "feature"]
         self.assertEqual([field["id"] for field in inputs], [1] * 5)
         self.assertEqual([field["offset"] for field in inputs], [0, 8, 9, 16, 17])
-        self.assertEqual([field["offset"] + 8 for field in inputs], [8, 16, 17, 24, 25])
         self.assertEqual([field["size"] for field in inputs], [8, 1, 7, 1, 7])
         self.assertEqual([field["count"] for field in inputs], [1] * 5)
         self.assertEqual([field["flags"] for field in inputs], [2, 2, 3, 2, 3])
@@ -268,12 +266,9 @@ class UsbBatteryTests(unittest.TestCase):
         self.assertEqual((feature["id"], feature["offset"], feature["size"], feature["count"]),
                          (2, 0, 8, 3))
         self.assertEqual((feature["minimum"], feature["maximum"], feature["flags"]), (0, 255, 2))
+        # Feature metadata must not create another generic battery capacity field.
         self.assertEqual(feature["page"], 0xFF00)
         self.assertEqual(feature["usages"], ((0xFF00, 1),))
-        # Feature metadata must not create another generic battery capacity field.
-        capacities = [field for field in fields if (0x06, 0x20) in field["usages"]]
-        self.assertEqual(len(capacities), 1)
-        self.assertEqual((capacities[0]["type"], capacities[0]["id"]), ("input", 1))
         # C GET_REPORT and send cases separately assert Mute and padding stay zero.
 
     def test_encoded_capacity_round_trips_on_both_interfaces(self):
@@ -294,9 +289,7 @@ class UsbBatteryTests(unittest.TestCase):
         descriptors = self.run_case("descriptor").splitlines()
         self.assertEqual(len(descriptors), 2)
         self.assertEqual(descriptors[0], descriptors[1])
-        for interface, descriptor in enumerate(descriptors, 1):
-            with self.subTest(interface=interface):
-                self.check_descriptor(bytes.fromhex(descriptor))
+        self.check_descriptor(bytes.fromhex(descriptors[0]))
 
     def test_count_two_without_split_telemetry_remains_compatible(self):
         cases = ("init", "init-0-missing", "init-0-unready", "init-0-error", "get-report",

@@ -49,8 +49,6 @@ static int now, deadline, writes, fail_write, mock_mv, last_kick;
 static uint8_t regs[12];
 #define NRF_P1 (&port)
 #define BIT(n) (1u << (n))
-#define GPIO_PIN_CNF_INPUT_Disconnect 1
-#define GPIO_PIN_CNF_INPUT_Pos 1
 #define GPIO_PIN_CNF_DRIVE_S0D1 6
 #define GPIO_PIN_CNF_DRIVE_Pos 8
 #define GPIO_PIN_CNF_DIR_Output 1
@@ -77,12 +75,10 @@ static int64_t k_uptime_get(void) { return now; }
 #define k_timer_stop(t) (armed = false)
 #define K_NO_WAIT 0
 #define K_MSEC(x) (x)
-#define k_work_submit_to_queue(q, w) (++queued)
 #define k_work_schedule_for_queue(q, w, t) ((void)(t))
 #define BT_GATT_SERVICE_DEFINE(...)
 #define SYS_INIT(...)
 #define BT_GATT_ERR(x) (-1)
-#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #define BUILD_ASSERT(x) _Static_assert(x, #x)
 static void sys_put_le16(uint16_t val, uint8_t *dst) {
     dst[0] = val;

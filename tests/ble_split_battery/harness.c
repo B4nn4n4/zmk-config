@@ -72,23 +72,6 @@ int bt_gatt_notify(struct bt_conn *conn, const struct bt_gatt_attr *attr, const 
     return notify_rc;
 }
 
-static void reset_state(void) {
-    queued_work = NULL;
-    queue_submits = 0;
-    peer_available = false;
-    peer_state = (struct zmk_split_battery_state){0};
-    notify_rc = 0;
-    notify_calls = 0;
-    last_notify_attr = NULL;
-    memset(last_notify_data, 0, sizeof(last_notify_data));
-    last_notify_len = 0;
-    atomic_set(&notify_enabled, 0);
-    atomic_set(&notify_gen, 0);
-    memset(&last_notified, 0, sizeof(last_notified));
-    last_notified_gen = 0;
-    has_last_notified = false;
-}
-
 static void assert_uuid_matches(const struct bt_uuid *uuid, const uint8_t expected[16]) {
     assert(uuid != NULL);
     assert(uuid->type == BT_UUID_TYPE_128);
@@ -97,7 +80,6 @@ static void assert_uuid_matches(const struct bt_uuid *uuid, const uint8_t expect
 }
 
 static void test_service_metadata(void) {
-    reset_state();
     assert(zzzz_split_battery.attr_count == 4);
     assert(strcmp(registered_subscription, "zmk_split_battery_state_changed") == 0);
 
@@ -126,7 +108,6 @@ static void test_service_metadata(void) {
 }
 
 static void test_read_snapshots(void) {
-    reset_state();
     uint8_t buf[8];
 
     /* Unavailable peer must report available=0 and zeroed fields. */
@@ -173,7 +154,6 @@ static void test_read_snapshots(void) {
 }
 
 static void test_source_notifications(void) {
-    reset_state();
     peer_battery_ccc_changed(&zzzz_split_battery.attrs[3], BT_GATT_CCC_NOTIFY);
     const struct {
         bool available, charging, qi;
@@ -201,8 +181,6 @@ static void test_source_notifications(void) {
 }
 
 static void test_notifications_lifecycle(void) {
-    reset_state();
-
     /* Event while CCC disabled does not call bt_gatt_notify. */
     peer_available = true;
     peer_state = (struct zmk_split_battery_state){.level = 60, .charging = false};

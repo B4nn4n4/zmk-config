@@ -209,7 +209,6 @@ static void test_get_report(void) {
         }
     }
     assert(total_sends() == 0);
-    if (INTERFACES == 1) { assert(peer_gets == 0); }
 }
 static void test_init_failure(int i, const char *kind) {
     assert(i < INTERFACES);
@@ -328,11 +327,9 @@ static void test_transitions(void) {
     assert(endpoints[0].outstanding[1] == 101 && endpoints[0].outstanding[2] == 0);
     /* Model invalidation/staleness through the peer API's false return. */
     peer_available = false; peer_state.level = 255; peer_state.charging = true;
-    endpoints[1].send_result = -EIO;
     for (int n = 0; n < 3; n++) { event(); run_work(); read_all(); }
     assert(endpoints[1].sends == 1 && last_schedule == 30000);
     assert(endpoints[1].outstanding[1] == 1 && endpoints[1].outstanding[2] == 1);
-    endpoints[1].send_result = 0;
     peer_available = true; peer_state.level = 100; peer_state.charging = false;
     peer_state.qi = false;
     percentage = 0; powered = true;

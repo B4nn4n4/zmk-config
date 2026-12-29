@@ -3,7 +3,7 @@ zephyr_include_directories(include)
 add_subdirectory(drivers)
 
 target_sources_ifdef(CONFIG_ZMK_BACKLIGHT_MAP app PRIVATE src/backlight.c)
-target_sources_ifdef(CONFIG_ZMK_BACKLIGHT_MAP app PRIVATE src/behaviors/behavior_backlight.c)
+target_sources_ifdef(CONFIG_ZMK_BACKLIGHT_MAP app PRIVATE "${APPLICATION_SOURCE_DIR}/src/behaviors/behavior_backlight.c")
 target_sources_ifdef(CONFIG_DT_HAS_HATSU_BEHAVIOR_BOOTLOADER_ENABLED app PRIVATE src/behaviors/behavior_bootloader.c)
 target_sources_ifdef(CONFIG_ZMK_BATTERY_INDICATOR app PRIVATE src/battery_indicator.c)
 target_sources_ifdef(CONFIG_ZMK_BATTERY_INDICATOR app PRIVATE src/behaviors/behavior_battery_indicator.c)

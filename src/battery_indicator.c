@@ -168,19 +168,6 @@ static int set_led(uint8_t led, uint32_t color, uint8_t brightness) {
     return err;
 }
 
-static int set_all_leds(uint32_t color, uint8_t brightness) {
-    int err = 0;
-
-    for (int i = 0; i < NUM_RGB_LEDS; i++) {
-        int rc = set_led(i, color, brightness);
-        if (rc) {
-            err = rc;
-        }
-    }
-
-    return err;
-}
-
 static int set_bar_leds(uint32_t color, uint8_t bar_length, uint8_t brightness) {
     int err = 0;
 
@@ -192,6 +179,10 @@ static int set_bar_leds(uint32_t color, uint8_t bar_length, uint8_t brightness) 
     }
 
     return err;
+}
+
+static int set_all_leds(uint32_t color, uint8_t brightness) {
+    return set_bar_leds(color, NUM_RGB_LEDS, brightness);
 }
 
 static uint8_t pulse_brightness(uint32_t tick) {
@@ -453,9 +444,7 @@ static int send_remote_layer_color(uint32_t color) {
         .layer = 0,
         .position = 0,
         .timestamp = k_uptime_get(),
-#if IS_ENABLED(CONFIG_ZMK_SPLIT)
         .source = ZMK_POSITION_STATE_CHANGE_SOURCE_LOCAL,
-#endif
     };
     int err = zmk_behavior_invoke_binding(&binding, event, true);
     if (err) {
