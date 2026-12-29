@@ -80,8 +80,6 @@ static int cw2015_sample_fetch(const struct device *dev, enum sensor_channel cha
             goto done;
         }
         LOG_DBG("read remaining run time: %d", drv_data->remaining_run_time);
-        goto done;
-
     } else {
         LOG_DBG("unsupported channel %d", chan);
         err = -ENOTSUP;
@@ -99,25 +97,23 @@ static int cw2015_channel_get(const struct device *dev, enum sensor_channel chan
     struct cw2015_drv_data *const drv_data = dev->data;
     k_sem_take(&drv_data->lock, K_FOREVER);
 
-    struct cw2015_drv_data *const data = dev->data;
     unsigned int tmp = 0;
 
     switch (chan) {
     case SENSOR_CHAN_GAUGE_VOLTAGE:
     case SENSOR_CHAN_VOLTAGE:
-        // 1250 / 16 = 78.125
-        tmp = data->raw_vcell * 305;
+        tmp = drv_data->raw_vcell * 305;
         val->val1 = tmp / 1000000;
         val->val2 = tmp % 1000000;
         break;
 
     case SENSOR_CHAN_GAUGE_STATE_OF_CHARGE:
-        val->val1 = (data->raw_state_of_charge >> 8);
-        val->val2 = (data->raw_state_of_charge & 0xFF) * 1000000 / 256;
+        val->val1 = (drv_data->raw_state_of_charge >> 8);
+        val->val2 = (drv_data->raw_state_of_charge & 0xFF) * 1000000 / 256;
         break;
 
     case SENSOR_CHAN_GAUGE_TIME_TO_EMPTY:
-        val->val1 = data->remaining_run_time;
+        val->val1 = drv_data->remaining_run_time;
         val->val2 = 0;
         break;
 
@@ -139,7 +135,6 @@ static int cw2015_init(const struct device *dev) {
         return -EINVAL;
     }
 
-    // the functions below need the semaphore, so initialise it here
     k_sem_init(&drv_data->lock, 1, 1);
 
     // bring the device out of sleep
@@ -161,11 +156,7 @@ static const struct sensor_driver_api cw2015_api_table = {.sample_fetch = cw2015
 #define CW2015_INIT(inst)                                                                          \
     static struct cw2015_config cw2015_##inst##_config = {.i2c_bus = I2C_DT_SPEC_INST_GET(inst)};  \
                                                                                                    \
-    static struct cw2015_drv_data cw2015_##inst##_drvdata = {                                      \
-        .raw_state_of_charge = 0,                                                                  \
-        .remaining_run_time = 0,                                                                   \
-        .raw_vcell = 0,                                                                            \
-    };                                                                                             \
+    static struct cw2015_drv_data cw2015_##inst##_drvdata;                                         \
                                                                                                    \
     /* This has to init after I2C master */                                                        \
     DEVICE_DT_INST_DEFINE(inst, cw2015_init, NULL, &cw2015_##inst##_drvdata,                       \
