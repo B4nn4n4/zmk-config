@@ -1,7 +1,6 @@
 """Local routing regression tests. Requires PyYAML; no GitHub access needed."""
 
 import fnmatch
-from itertools import combinations
 from pathlib import Path
 import unittest
 
@@ -125,8 +124,6 @@ class BuildWorkflowsTest(unittest.TestCase):
         for board in BOARDS:
             with self.subTest(board=board):
                 job = jobs[board]
-                needs = job["needs"]
-                self.assertIn("changes", [needs] if isinstance(needs, str) else needs)
                 # A status function overrides GitHub's implicit success() check:
                 # otherwise skipping Hatsu would also skip a Zen-only build.
                 self.assertEqual(" ".join(job["if"].split()),
@@ -146,20 +143,8 @@ class BuildWorkflowsTest(unittest.TestCase):
     def test_board_pipelines_cannot_overlap(self):
         jobs = self.workflow["jobs"]
 
-        def ancestors(board, visited=None):
-            visited = set() if visited is None else visited
-            self.assertNotIn(board, visited, "Workflow dependency cycle")
-            needs = jobs[board].get("needs", [])
-            needs = [needs] if isinstance(needs, str) else needs
-            result = set(needs)
-            for dependency in needs:
-                result.update(ancestors(dependency, visited | {board}))
-            return result
-
-        for first, second in combinations(sorted(BOARDS), 2):
-            with self.subTest(first=first, second=second):
-                self.assertTrue(first in ancestors(second) or second in ancestors(first),
-                                "Each board must wait for the other's full pipeline")
+        self.assertNotIn("needs", jobs["changes"])
+        self.assertEqual(jobs["hatsu"]["needs"], "changes")
         self.assertEqual(jobs["zen"]["needs"], ["changes", "hatsu"])
         self.assertEqual(jobs["tractyl"]["needs"], ["changes", "hatsu", "zen"])
 

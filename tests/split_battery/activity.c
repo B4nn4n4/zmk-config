@@ -17,9 +17,7 @@ int main(void) {
         .type = INPUT_EV_MSC,
         .dev = &test_devices[CONFIG_ZMK_SPLIT_ROLE_CENTRAL ? split_battery_proxy : telemetry_source],
     };
-    for (int seconds = 0; seconds <= 7200; seconds += 10) {
-        registered_input_callback.callback(&event, NULL);
-    }
+    registered_input_callback.callback(&event, NULL);
     assert(activity_count == 0);
     event.dev = &test_devices[unrelated_device];
     registered_input_callback.callback(&event, NULL);

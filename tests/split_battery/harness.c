@@ -645,7 +645,6 @@ int input_report(const struct device *dev, uint8_t type, uint16_t code, int32_t 
 static void expect_packet(int attempt, uint8_t level, bool charging) {
     assert(codes[attempt] == (uint16_t)(expected_nonce >> 16));
     assert(packets[attempt] == ((expected_nonce << 16) | 0xA100U | level | (charging ? 0x80U : 0)));
-    assert((((uint32_t)codes[attempt] << 16) | (packets[attempt] >> 16)) == expected_nonce);
 }
 static void start_session(void) {
     init();

@@ -1,5 +1,4 @@
 name: Build All
-# Unified trigger for central changes — builds every board
 # One automatic entry point: shared changes select all boards; other changes select
 # only affected boards. The individual workflows remain available for manual runs.
 on:

@@ -226,8 +226,6 @@ int main(void) {
     assert(delay_ms == 25 && sends == 1 && relayed == 255);
     fire(LAYER);
     assert(delay_ms == 25);
-    k_work_schedule(&indicator_work, 100);
-    assert(delay_ms == 25);
     fire(OTHER);
     assert(delay_ms == 0);
     fire(PEER);

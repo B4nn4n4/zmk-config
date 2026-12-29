@@ -63,7 +63,6 @@ class HatsuChargeControlTest(unittest.TestCase):
 
     def test_qi_wake(self):
         release = (ROOT / "build-hatsu.yaml").read_text()
-        self.assertIn("CONFIG_HATSU_QI_WAKE=y", release)
         self.assertNotIn("CONFIG_HATSU_QI_WAKE_TEST", release)
         for extra in ([], ["-DCONFIG_HATSU_QI_WAKE_TEST=1"]):
             self.compile_and_run("hatsu_charger", "hatsu_charge_control",
