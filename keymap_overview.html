@@ -122,14 +122,19 @@ const HATSU = {
   NONE,NONE,NONE,NONE,
   K("SYSTEM","mo","mo"),K("RAISE","mo","mo"),NONE,K("SYSTEM","mo","mo")]
 };
+function umlauts(x, a, z, o, u){
+ return [
+  {name:"combo_ae", keys:[x,a], out:"ä — &kp RA(Q)", timeout:"40 ms", note:"X + A · QWERTY + FUSION · 40 ms because “ax” is a real bigram"},
+  {name:"combo_ss", keys:[x,z], out:"ß — &kp RA(S)", timeout:"50 ms", note:"X + Z · QWERTY + FUSION · Z not S (“sz”); QWERTY S is same finger as X"},
+  {name:"combo_oe_qw", keys:[x,o], out:"ö — &kp RA(P)", timeout:"50 ms", note:"X + O · QWERTY + FUSION only"},
+  {name:"combo_ue_qw", keys:[x,u], out:"ü — &kp RA(Y)", timeout:"50 ms", note:"X + U · QWERTY + FUSION only"}
+ ];
+}
 const HATSU_COMBOS = [
  {name:"combo_esc", keys:[0,1], out:"ESC", timeout:"50 ms", note:"top-left two keys"},
  {name:"combo_bootload", keys:[44,47], out:"&bootl (UF2)", timeout:"50 ms", note:"hidden thumb chord (both ∅ on QWERTY)"},
  {name:"combo_sysreset", keys:[45,46], out:"&sys_reset", timeout:"50 ms", note:"hidden thumb chord (both ∅ on QWERTY)"},
- {name:"combo_ae", keys:[26,13], out:"ä — &kp RA(Q)", timeout:"40 ms", note:"X + A · QWERTY + FUSION · 40 ms because “ax” is a real bigram"},
- {name:"combo_ss", keys:[26,25], out:"ß — &kp RA(S)", timeout:"50 ms", note:"X + Z · QWERTY + FUSION · Z not S (“sz”); QWERTY S is same finger as X"},
- {name:"combo_oe_qw", keys:[26,9], out:"ö — &kp RA(P)", timeout:"50 ms", note:"X + O · QWERTY + FUSION only"},
- {name:"combo_ue_qw", keys:[26,7], out:"ü — &kp RA(Y)", timeout:"50 ms", note:"X + U · QWERTY + FUSION only"}
+ ...umlauts(26, 13, 25, 9, 7)
 ];
 // ── ZEN (42: 3×12 + 6 thumbs) ──
 const ZEN = {
@@ -168,10 +173,7 @@ const ZEN_COMBOS = [
  {name:"combo_esc", keys:[1,2], out:"ESC", timeout:"50 ms", note:"Q + W"},
  {name:"combo_bootload", keys:[0,11], out:"&bootloader", timeout:"50 ms", note:"outer top-row ∅ pair"},
  {name:"combo_sysreset", keys:[12,23], out:"&sys_reset", timeout:"50 ms", note:"outer homerow ∅ pair"},
- {name:"combo_ae", keys:[26,13], out:"ä — &kp RA(Q)", timeout:"40 ms", note:"X + A · QWERTY + FUSION · 40 ms because “ax” is a real bigram"},
- {name:"combo_ss", keys:[26,25], out:"ß — &kp RA(S)", timeout:"50 ms", note:"X + Z · QWERTY + FUSION · Z not S (“sz”); QWERTY S is same finger as X"},
- {name:"combo_oe_qw", keys:[26,9], out:"ö — &kp RA(P)", timeout:"50 ms", note:"X + O · QWERTY + FUSION only"},
- {name:"combo_ue_qw", keys:[26,7], out:"ü — &kp RA(Y)", timeout:"50 ms", note:"X + U · QWERTY + FUSION only"}
+ ...umlauts(26, 13, 25, 9, 7)
 ];
 // ── TRACTYL (33: 3×10 + 3 thumbs; see tracktyl.dtsi transform) ──
 const TRACTYL = {
@@ -218,10 +220,7 @@ const TRACTYL_COMBOS = [
  {name:"combo_middlepress", keys:[16,17], out:"&mkp MCLK", timeout:"50 ms", note:"J + K · QWERTY + MOUSE + FUSION"},
  {name:"combo_bootload", keys:[0,30], out:"&bootloader", timeout:"50 ms", note:"Q + LOWER/Space thumb · QWERTY only"},
  {name:"combo_sysreset", keys:[0,24], out:"&sys_reset", timeout:"50 ms", note:"Q + B · QWERTY only"},
- {name:"combo_ae", keys:[21,10], out:"ä — &kp RA(Q)", timeout:"40 ms", note:"X + A · QWERTY + FUSION · 40 ms because “ax” is a real bigram"},
- {name:"combo_ss", keys:[21,20], out:"ß — &kp RA(S)", timeout:"50 ms", note:"X + Z · QWERTY + FUSION · Z not S (“sz”); QWERTY S is same finger as X"},
- {name:"combo_oe_qw", keys:[21,8], out:"ö — &kp RA(P)", timeout:"50 ms", note:"X + O · QWERTY + FUSION only"},
- {name:"combo_ue_qw", keys:[21,6], out:"ü — &kp RA(Y)", timeout:"50 ms", note:"X + U · QWERTY + FUSION only"}
+ ...umlauts(21, 10, 20, 8, 6)
 ];
 const BOARDS = {
  hatsu: { tab:"Hatsu · 52 keys", colors:true, src:"config/hatsu_left.keymap (symlinked as hatsu_right.keymap) · 52 keys (pos 0–51) · 6 layers · 7 combos", geom:"hatsu", layers:HATSU, combos:HATSU_COMBOS },
@@ -245,47 +244,34 @@ function keyDiv(k,i){
 function rowDiv(keys,cls){ const r=document.createElement("div"); r.className="row "+cls; keys.forEach(o=>r.appendChild(keyDiv(o.k,o.pos))); return r; }
 function withPos(arr,s,e){ return arr.slice(s,e).map((k,j)=>({k:k,pos:s+j})); }
 function halfDiv(){ const h=document.createElement("div"); h.className="half"; return h; }
-function sp(){ return document.createElement("div"); }
 function trow(arr, cols, list){
   const r=document.createElement("div"); r.className="throw c"+cols;
-  list.forEach(p=>r.appendChild(p===null ? sp() : keyDiv(arr[p],p)));
+  list.forEach(p=>r.appendChild(p===null ? document.createElement("div") : keyDiv(arr[p],p)));
   return r;
 }
 function buildKb(geom, arr){
   const w=document.createElement("div"); w.className="split";
   const L=halfDiv(), R=halfDiv(), mid=document.createElement("div"); mid.className="mid";
+  const width=geom==="tractyl" ? 5 : 6;
+  for(let row=0; row<3; row++){
+    const start=row*width*2;
+    L.appendChild(rowDiv(withPos(arr,start,start+width),"r"+width));
+    R.appendChild(rowDiv(withPos(arr,start+width,start+width*2),"r"+width));
+  }
   if(geom==="hatsu"){
-    L.appendChild(rowDiv(withPos(arr,0,6),"r6"));
-    L.appendChild(rowDiv(withPos(arr,12,18),"r6"));
-    L.appendChild(rowDiv(withPos(arr,24,30),"r6"));
     L.appendChild(trow(arr,6,[null,null,36,37,null,null]));
     L.appendChild(trow(arr,6,[null,null,null,null,40,41]));
     L.appendChild(trow(arr,6,[null,null,null,null,44,45]));
     L.appendChild(trow(arr,6,[null,null,null,null,48,49]));
-    R.appendChild(rowDiv(withPos(arr,6,12),"r6"));
-    R.appendChild(rowDiv(withPos(arr,18,24),"r6"));
-    R.appendChild(rowDiv(withPos(arr,30,36),"r6"));
     R.appendChild(trow(arr,6,[null,null,38,39,null,null]));
     R.appendChild(trow(arr,6,[42,43,null,null,null,null]));
     R.appendChild(trow(arr,6,[46,47,null,null,null,null]));
     R.appendChild(trow(arr,6,[50,51,null,null,null,null]));
   } else if(geom==="zen"){
-    L.appendChild(rowDiv(withPos(arr,0,6),"r6"));
-    L.appendChild(rowDiv(withPos(arr,12,18),"r6"));
-    L.appendChild(rowDiv(withPos(arr,24,30),"r6"));
     L.appendChild(trow(arr,6,[null,null,null,36,37,38]));
-    R.appendChild(rowDiv(withPos(arr,6,12),"r6"));
-    R.appendChild(rowDiv(withPos(arr,18,24),"r6"));
-    R.appendChild(rowDiv(withPos(arr,30,36),"r6"));
     R.appendChild(trow(arr,6,[39,40,41,null,null,null]));
   } else {
-    L.appendChild(rowDiv(withPos(arr,0,5),"r5"));
-    L.appendChild(rowDiv(withPos(arr,10,15),"r5"));
-    L.appendChild(rowDiv(withPos(arr,20,25),"r5"));
     L.appendChild(trow(arr,5,[null,null,null,null,30]));
-    R.appendChild(rowDiv(withPos(arr,5,10),"r5"));
-    R.appendChild(rowDiv(withPos(arr,15,20),"r5"));
-    R.appendChild(rowDiv(withPos(arr,25,30),"r5"));
     R.appendChild(trow(arr,5,[31,32,null,null,null]));
   }
   w.appendChild(L); w.appendChild(mid); w.appendChild(R);
